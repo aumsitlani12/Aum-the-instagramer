@@ -90,13 +90,15 @@ class Engine {
     final wins = <List<Object>>[];
     if (lv < 2) {
       if (r.mode == 'statement') { final k = r.statement.length; for (var i = 0; i < k; i++) { wins.add([r.statement[i], total * i / k, total * (i + 1) / k]); } }
-      else { var t0 = 0.0; for (var i = 0; i < n; i++) { if (r.segs[i].caption.trim().isNotEmpty) wins.add([r.segs[i].caption, t0, t0 + ods[i]]); t0 += ods[i]; } }
+      else { var t0 = 0.0, cs = 0.0; var cur = ''; var ci = 0;
+        for (var i = 0; i < n; i++) { final c = r.segs[i].caption.trim(); if (c != cur) { if (cur.isNotEmpty) wins.add([cur, cs, t0, ci]); cur = c; cs = t0; ci = i; } t0 += ods[i]; }
+        if (cur.isNotEmpty) wins.add([cur, cs, t0, ci]); }
     }
     var last = 'cat';
     for (var j = 0; j < wins.length; j++) {
-      final text = wins[j][0] as String; final sz = text.length <= 30 ? 72 : text.length <= 60 ? 60 : text.length <= 120 ? 50 : 44;
+      final text = wins[j][0] as String; final sz = text.length <= 30 ? 58 : text.length <= 60 ? 52 : text.length <= 120 ? 46 : 42;
       final tf = File('${dir.path}/cap_$j.txt'); await tf.writeAsString(_wrap(text, sz));
-      fc.write(';[$last]${_cap(r, r.mode == 'story' ? r.segs[min(j, n - 1)] : null, fp, tf.path, wins[j][1] as double, wins[j][2] as double, sz, lv)}[c$j]'); last = 'c$j';
+      fc.write(';[$last]${_cap(r, r.mode == 'story' ? r.segs[min(wins[j][3] as int, n - 1)] : null, fp, tf.path, wins[j][1] as double, wins[j][2] as double, sz, lv)}[c$j]'); last = 'c$j';
     }
     fc.write(';[$last]format=yuv420p[out]');
     var idx = n; final mix = <String>[];

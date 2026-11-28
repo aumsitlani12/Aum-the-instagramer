@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'editor.dart';
+import 'package:file_picker/file_picker.dart';
+import 'clone.dart';
 import 'face.dart';
 import 'gallery.dart';
 import 'gemini.dart';
@@ -12,7 +14,7 @@ void main() => runApp(MaterialApp(title: 'Aum the Instagramer', debugShowChecked
 class Home extends StatefulWidget { const Home({super.key}); @override State<Home> createState() => _H(); }
 class _H extends State<Home> {
   final topic = TextEditingController(), key = TextEditingController(), link = TextEditingController();
-  String status = '', niche = 'Mixed'; bool voice = false; int me = 0; Set<String> sel = {}; bool busy = false;
+  String status = '', niche = 'Mixed'; bool voice = false; String? refPath; int me = 0; Set<String> sel = {}; bool busy = false;
   @override void initState() { super.initState(); SharedPreferences.getInstance().then((p) { key.text = p.getString('key') ?? ''; sel = (p.getStringList('albums') ?? []).toSet(); me = (p.getStringList('me') ?? []).length; setState(() {}); }); }
   Future<void> go() async {
     setState(() { busy = true; status = 'Scanning your gallery...'; });
@@ -24,9 +26,15 @@ class _H extends State<Home> {
       if (pool.length < 3) pool = await g.withPerson(all);
       if (pool.length < 3) pool = all;
       pool = [...pool]..shuffle();
+      Reel? ref;
+      if (refPath != null && key.text.trim().isNotEmpty) {
+        ref = await Clone.run(refPath!, pool, key.text.trim(), (t) => setState(() => status = t));
+        if (ref == null && mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not copy the reference (${Ai.lastError}). Making an original reel instead.')));
+      }
       setState(() => status = 'Directing your reel...');
       final past = p.getStringList('past') ?? [];
-      final reel = await Gemini(key.text.trim()).concept('$niche reel. ${topic.text}', link.text, past, pool.length);
+      final reel = ref ?? await Gemini(key.text.trim()).concept('$niche reel. ${topic.text}', link.text, past, pool.length);
+      if (ref == null) {
       await p.setStringList('past', (past + [reel.style]).reversed.take(20).toList());
       if (voice) { setState(() => status = 'Recording AI voiceover...'); await Gemini(key.text.trim()).speak(reel); }
       final per = reel.voiceSecs > 0 ? ((reel.voiceSecs + 0.5) / reel.clips).clamp(0.8, 4.0).toDouble() : reel.pace;
@@ -37,12 +45,13 @@ class _H extends State<Home> {
         if (a.duration > 12 && longBudget > 0) {
           longBudget--; setState(() => status = 'Picking best moments...');
           for (final t in await g.moments(a, k: 2)) {
-            if (made >= reel.captions.length) break;
-            reel.segs.add(Seg(f.path, caption: reel.mode == 'story' ? reel.captions[made % reel.captions.length] : '', grade: reel.grade, dur: d, start: min(t, max(0.0, a.duration - d)), capBottom: false, maxDur: a.duration.toDouble())); made++;
+            if (made >= reel.clips) break;
+            reel.segs.add(Seg(f.path, caption: reel.mode == 'story' ? reel.captions[(made * reel.captions.length ~/ reel.clips).clamp(0, reel.captions.length - 1)] : '', grade: reel.grade, dur: d, start: min(t, max(0.0, a.duration - d)), capBottom: false, maxDur: a.duration.toDouble())); made++;
           }
           continue;
         }
-        reel.segs.add(Seg(f.path, caption: reel.mode == 'story' ? reel.captions[made % reel.captions.length] : '', grade: reel.grade, dur: d, start: max(0.0, (a.duration - d) * Random().nextDouble()), capBottom: false, maxDur: a.duration.toDouble())); made++;
+        reel.segs.add(Seg(f.path, caption: reel.mode == 'story' ? reel.captions[(made * reel.captions.length ~/ reel.clips).clamp(0, reel.captions.length - 1)] : '', grade: reel.grade, dur: d, start: max(0.0, (a.duration - d) * Random().nextDouble()), capBottom: false, maxDur: a.duration.toDouble())); made++;
+      }
       }
       setState(() => status = 'Framing you in each shot...');
       var low = 0, top = 0;
@@ -66,6 +75,10 @@ class _H extends State<Home> {
       (await SharedPreferences.getInstance()).setStringList('albums', sel.toList());
     } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'))); }
   }
+  Future<void> pickRef() async {
+    final r = await FilePicker.platform.pickFiles(type: FileType.video);
+    if (r != null && r.files.single.path != null) setState(() => refPath = r.files.single.path);
+  }
   Future<void> teachFace() async {
     final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(title: const Text('Teach Aum your face'),
       content: const Text('Aum sends small copies of your selfies, plus one frame from each clip it checks, to Gemini (Google) to find clips of you. On the free Gemini tier Google may use this content to improve its products. Nothing else leaves your phone. Pick 3 to 5 clear, solo selfies.'),
@@ -78,7 +91,8 @@ class _H extends State<Home> {
     const Text('Your AI reel director'), const SizedBox(height: 24),
     Wrap(spacing: 8, children: [for (final n in ['Mixed', 'Gym', 'Lifestyle', 'Travel', 'Fashion', 'Motivation', 'Comedy']) ChoiceChip(label: Text(n), selected: niche == n, onSelected: (_) => setState(() => niche = n))]), const SizedBox(height: 12),
     TextField(controller: topic, decoration: const InputDecoration(labelText: 'Topic (empty = surprise me)', border: OutlineInputBorder())), const SizedBox(height: 12),
-    TextField(controller: link, decoration: const InputDecoration(labelText: 'Reference reel link (optional)', border: OutlineInputBorder())), const SizedBox(height: 12),
+    OutlinedButton.icon(onPressed: busy ? null : pickRef, onLongPress: () => setState(() => refPath = null), icon: const Icon(Icons.movie_filter), label: Text(refPath == null ? 'Copy a reel: attach its screen recording' : 'Reference attached (hold to remove)')),
+    const Padding(padding: EdgeInsets.fromLTRB(4, 4, 4, 12), child: Text('Instagram links cannot be opened by apps. Screen-record the reel on your phone and attach it here.', style: TextStyle(fontSize: 12))),
     TextField(controller: key, obscureText: true, decoration: const InputDecoration(labelText: 'Gemini API key', border: OutlineInputBorder())), const SizedBox(height: 20),
     OutlinedButton.icon(onPressed: busy ? null : teachFace, icon: const Icon(Icons.face), label: Text(me == 0 ? 'Teach Aum my face (only my clips)' : 'My face saved ($me selfies). Tap to redo')),
     OutlinedButton.icon(onPressed: busy ? null : pickAlbums, icon: const Icon(Icons.folder_open), label: Text(sel.isEmpty ? 'Clips source: Auto (camera clips)' : 'Clips source: ${sel.length} album(s)')),

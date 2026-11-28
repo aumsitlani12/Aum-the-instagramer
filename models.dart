@@ -17,12 +17,12 @@ class Reel {
     final caps = l('captions'), st = l('statement'); final g = s('grade', 'natural'), c = s('capStyle', 'soft'), a = s('accent', '').replaceAll('#', '');
     final r = Reel(s('title', 'My Reel'), s('style', 'calm story'), st.isNotEmpty ? st.first : (caps.isNotEmpty ? caps.first : 'be picky'),
       ['natural', 'punch', 'cinematic', 'moody', 'warm'].contains(g) ? g : 'natural', ['soft', 'yellow', 'pop', 'box', 'neon', 'gold'].contains(c) ? c : 'soft',
-      RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(a) ? a : 'FFE23B', s('post', ''), ((j['pace'] ?? 2.5) as num).toDouble().clamp(1.2, 4.0), caps, l('tags'));
+      RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(a) ? a : 'FFE23B', s('post', ''), ((j['pace'] ?? 2.5) as num).toDouble().clamp(0.5, 12.0), caps, l('tags'));
     r.mode = (s('mode', 'statement') == 'story' && caps.length >= 2) ? 'story' : 'statement';
     r.statement = st.isNotEmpty ? st.take(3).toList() : [caps.isNotEmpty ? caps.first : 'be picky. everything you want, exists.'];
     r.font = s('font', 'serif') == 'sans' ? 'sans' : 'serif';
     r.capPos = ['mid', 'top', 'low'].contains(s('capPos', 'mid')) ? s('capPos', 'mid') : 'mid';
-    r.clips = ((j['clips'] ?? 4) as num).toInt().clamp(3, 6); r.musicIdea = s('music', '');
+    r.clips = ((j['clips'] ?? 4) as num).toInt().clamp(1, 30); r.musicIdea = s('music', '');
     return r;
   }
   static Reel offline(String t) {
