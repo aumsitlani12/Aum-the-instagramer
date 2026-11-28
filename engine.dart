@@ -9,7 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'models.dart';
 class Engine {
   static const grades = {
-    'natural': 'eq=contrast=1.05:saturation=1.1',
+    'natural': 'eq=contrast=1.05:saturation=1.1:brightness=-0.03',
     'punch': 'eq=contrast=1.15:saturation=1.3,unsharp=5:5:0.6',
     'cinematic': 'curves=preset=cross_process,eq=saturation=1.1',
     'moody': 'eq=contrast=1.2:brightness=-0.04:saturation=0.85',
@@ -53,10 +53,10 @@ class Engine {
   }
   static String _cap(Reel r, Seg? s, String fontPath, String tf, double a, double b, int sz, int lv) {
     final c = '0x${r.accent}';
-    final st = {'soft': 'fontcolor=white:shadowx=2:shadowy=2:shadowcolor=black@0.65', 'yellow': 'fontcolor=0xFFE23B:shadowx=3:shadowy=3:shadowcolor=black@0.7',
+    final st = {'soft': 'fontcolor=white:borderw=1:bordercolor=black@0.5:shadowx=3:shadowy=3:shadowcolor=black@0.85:box=1:boxcolor=black@0.18:boxborderw=14', 'yellow': 'fontcolor=0xFFE23B:shadowx=3:shadowy=3:shadowcolor=black@0.7',
       'pop': 'fontcolor=white:borderw=6:bordercolor=black@0.85:shadowx=3:shadowy=3', 'box': 'fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=26',
       'neon': 'fontcolor=$c:borderw=4:bordercolor=white:shadowx=2:shadowy=2:shadowcolor=black', 'gold': 'fontcolor=$c:borderw=6:bordercolor=black'}[r.capStyle] ?? 'fontcolor=white';
-    final pos = (s != null && s.capBottom) ? 'low' : r.capPos;
+    final pos = s?.pos ?? ((s != null && s.capBottom) ? 'low' : r.capPos);
     final base = pos == 'top' ? 'h*0.12' : pos == 'low' ? 'h*0.70' : '(h-text_h)/2';
     final y = lv == 0 ? "'($base)+40*max(0,1-(t-$a)/0.3)'" : "'$base'"; final al = lv == 0 ? ":alpha='min(1,(t-$a)/0.3)'" : '';
     return "drawtext=fontfile=$fontPath:textfile=$tf:fontsize=$sz:line_spacing=10:$st:x=(w-text_w)/2:y=$y$al:enable='between(t,$a,$b)'${lv == 0 ? ':text_align=C' : ''}";
@@ -69,7 +69,7 @@ class Engine {
       args.addAll(['-ss', '${s.start}', '-t', '$d', '-i', s.path]);
       final p = <String>[];
       if (s.rot == 90) { p.add('transpose=1'); } else if (s.rot == 180) { p.addAll(['transpose=1', 'transpose=1']); } else if (s.rot == 270) { p.add('transpose=2'); }
-      p.addAll(['scale=1188:2112:force_original_aspect_ratio=increase', 'crop=1188:2112']);
+      p.addAll(['scale=1134:2016:force_original_aspect_ratio=increase', s.fx != null ? "crop=1134:2016:x='min(iw-ow,max(0,${s.fx}*iw-ow/2))':y='(ih-oh)/2'" : 'crop=1134:2016']);
       if (s.reverse) p.add('reverse');
       p.addAll(['setpts=(PTS-STARTPTS)/${s.speed}', 'fps=30']);
       p.add(lv == 0 ? "crop=1080:1920:x='(iw-ow)*${i.isEven ? "min(1,t/$od)" : "max(0,1-t/$od)"}':y='(ih-oh)/2'" : 'crop=1080:1920');
@@ -113,7 +113,7 @@ class Engine {
     if (mix.length == 1) { maps.addAll(['-map', mix[0], ...ac]); }
     else if (mix.length > 1) { fc.write(';${mix.join()}amix=inputs=${mix.length}:duration=longest,volume=${mix.length}[mx]'); maps.addAll(['-map', '[mx]', ...ac]); }
     final o = '${dir.path}/aum_${DateTime.now().millisecondsSinceEpoch}.mp4';
-    args.addAll(['-filter_complex', fc.toString(), ...maps, '-t', '$total', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', o]);
+    args.addAll(['-filter_complex', fc.toString(), ...maps, '-t', '$total', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '21', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', o]);
     final s = await FFmpegKit.executeWithArguments(args);
     if (!ReturnCode.isSuccess(await s.getReturnCode())) throw 'fail';
     return o;

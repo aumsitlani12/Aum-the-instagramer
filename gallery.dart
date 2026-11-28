@@ -1,7 +1,6 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 import 'dart:math';
-import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'engine.dart';
@@ -18,7 +17,7 @@ class Gallery {
     var use = (ids != null && ids.isNotEmpty) ? all.where((p) => ids.contains(p.id)).toList() : all.where((p) => !p.isAll && !_skip.hasMatch(p.name)).toList();
     if (use.isEmpty) use = all.where((p) => p.isAll).toList();
     final out = <AssetEntity>[]; final seen = <String>{};
-    for (final p in use) { for (final a in await p.getAssetListPaged(page: 0, size: 80)) { if (a.duration >= 2 && seen.add(a.id)) out.add(a); } }
+    for (final p in use) { for (final a in await p.getAssetListPaged(page: 0, size: 50)) { if (a.duration >= 2 && seen.add(a.id)) out.add(a); } }
     if (out.isEmpty) throw 'No videos found in the chosen source';
     return out;
   }
@@ -36,22 +35,30 @@ class Gallery {
     }
     return out;
   }
-  // Best moments of a long video: samples frames, scores faces (size + smile), returns start times 6s+ apart.
+  // Face center (x, y as 0..1 of the frame) of the largest face at time t, or null.
+  Future<List<double>?> faceAt(String path, double t) async {
+    try {
+      final p = await Engine.frame(path, t, w: 360); if (p == null) return null;
+      final codec = await ui.instantiateImageCodec(await File(p).readAsBytes()); final im = (await codec.getNextFrame()).image;
+      final w = im.width.toDouble(), h = im.height.toDouble(); im.dispose();
+      final faces = await _fd.processImage(InputImage.fromFilePath(p)); if (faces.isEmpty) return null;
+      faces.sort((a, b) => b.boundingBox.height.compareTo(a.boundingBox.height));
+      final c = faces.first.boundingBox.center; return [(c.dx / w).clamp(0.0, 1.0).toDouble(), (c.dy / h).clamp(0.0, 1.0).toDouble()];
+    } catch (_) { return null; }
+  }
+  // Best moments of a long video: 14 quick seeks (fast), scores faces by size + smile, picks times 6s+ apart.
   Future<List<double>> moments(AssetEntity a, {int k = 2}) async {
     try {
       final f = await a.file; if (f == null) return [0.0];
-      final dir = (await getTemporaryDirectory()).path; final base = '$dir/mm_${a.id.hashCode}';
-      final rate = (40 / a.duration).clamp(0.05, 0.5).toDouble();
-      await FFmpegKit.executeWithArguments(['-y', '-i', f.path, '-vf', 'fps=$rate,scale=360:-2', '-frames:v', '40', '-q:v', '5', '${base}_%03d.jpg']);
-      final sc = <MapEntry<double, double>>[];
-      for (var i = 1; i <= 40; i++) {
-        final p = '${base}_${i.toString().padLeft(3, '0')}.jpg'; if (!File(p).existsSync()) break;
+      const n = 14; final sc = <MapEntry<double, double>>[];
+      for (var i = 0; i < n; i++) {
+        final t = (i + 0.5) * a.duration / n;
+        final p = await Engine.frame(f.path, t, w: 360); if (p == null) continue;
         try {
           final faces = await _fd.processImage(InputImage.fromFilePath(p)); double s = 0;
           for (final x in faces) { s = max(s, x.boundingBox.height + (x.smilingProbability ?? 0) * 80); }
-          sc.add(MapEntry((i - 1) / rate, s));
+          sc.add(MapEntry(t, s));
         } catch (_) {}
-        try { File(p).deleteSync(); } catch (_) {}
       }
       sc.sort((x, y) => y.value.compareTo(x.value));
       final out = <double>[];

@@ -1,10 +1,10 @@
 import 'dart:math';
 import 'dart:typed_data';
 class Seg {
-  String path, caption, grade; double start, dur, speed, maxDur; bool reverse, capBottom; Uint8List? thumb; int rot = 0; bool? hasAudio;
+  String path, caption, grade; double start, dur, speed, maxDur; bool reverse, capBottom; Uint8List? thumb; int rot = 0; bool? hasAudio; double? fx; String? pos;
   Seg(this.path, {this.caption = '', this.grade = 'natural', this.start = 0, this.dur = 2.5, this.speed = 1, this.maxDur = 20, this.reverse = false, this.capBottom = false});
   double get maxStart => maxDur - 0.5 < 0.1 ? 0.1 : maxDur - 0.5;
-  Seg copy() => Seg(path, caption: caption, grade: grade, start: start, dur: dur, speed: speed, maxDur: maxDur, reverse: reverse, capBottom: capBottom)..thumb = thumb..rot = rot..hasAudio = hasAudio;
+  Seg copy() => Seg(path, caption: caption, grade: grade, start: start, dur: dur, speed: speed, maxDur: maxDur, reverse: reverse, capBottom: capBottom)..thumb = thumb..rot = rot..hasAudio = hasAudio..fx = fx..pos = pos;
 }
 class Reel {
   String title, style, hook, grade, capStyle, accent, post; double pace; List<String> captions, tags;

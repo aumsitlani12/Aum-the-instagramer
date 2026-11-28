@@ -30,7 +30,7 @@ class Gemini {
       try {
         final res = await http.post(Uri.parse('https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent?key=$key'),
           headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({'contents': [{'parts': [{'text': text}]}], 'generationConfig': {'responseModalities': ['AUDIO'], 'speechConfig': {'voiceConfig': {'prebuiltVoiceConfig': {'voiceName': 'Kore'}}}}})).timeout(const Duration(seconds: 45));
+          body: jsonEncode({'contents': [{'parts': [{'text': text}]}], 'generationConfig': {'responseModalities': ['AUDIO'], 'speechConfig': {'voiceConfig': {'prebuiltVoiceConfig': {'voiceName': 'Kore'}}}}})).timeout(const Duration(seconds: 30));
         if (res.statusCode == 200) {
           final bytes = base64Decode(jsonDecode(res.body)['candidates'][0]['content']['parts'][0]['inlineData']['data']);
           final f = File('${(await getTemporaryDirectory()).path}/voice_${DateTime.now().millisecondsSinceEpoch}.pcm');
@@ -51,7 +51,7 @@ class Ai {
       try {
         final r = await http.post(Uri.parse('https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent?key=$key'),
           headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({'contents': [{'parts': parts}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': temp}})).timeout(const Duration(seconds: 45));
+          body: jsonEncode({'contents': [{'parts': parts}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': temp}})).timeout(const Duration(seconds: 30));
         if (r.statusCode == 200) {
           final t = jsonDecode(r.body)['candidates'][0]['content']['parts'][0]['text'].toString().replaceAll(RegExp(r'```json|```'), '').trim();
           return jsonDecode(t);

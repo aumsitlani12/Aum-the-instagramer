@@ -30,7 +30,7 @@ class _H extends State<Home> {
       await p.setStringList('past', (past + [reel.style]).reversed.take(20).toList());
       if (voice) { setState(() => status = 'Recording AI voiceover...'); await Gemini(key.text.trim()).speak(reel); }
       final per = reel.voiceSecs > 0 ? ((reel.voiceSecs + 0.5) / reel.clips).clamp(0.8, 4.0).toDouble() : reel.pace;
-      var made = 0, k = 0, longBudget = 3;
+      var made = 0, k = 0, longBudget = 2;
       while (made < reel.clips && k < pool.length * 3) {
         final a = pool[k % pool.length]; k++; final f = await a.file; if (f == null) continue;
         final d = min(per, a.duration.toDouble());
@@ -38,12 +38,16 @@ class _H extends State<Home> {
           longBudget--; setState(() => status = 'Picking best moments...');
           for (final t in await g.moments(a, k: 2)) {
             if (made >= reel.captions.length) break;
-            reel.segs.add(Seg(f.path, caption: reel.mode == 'story' ? reel.captions[made % reel.captions.length] : '', grade: reel.grade, dur: d, start: min(t, max(0.0, a.duration - d)), capBottom: made.isOdd, maxDur: a.duration.toDouble())); made++;
+            reel.segs.add(Seg(f.path, caption: reel.mode == 'story' ? reel.captions[made % reel.captions.length] : '', grade: reel.grade, dur: d, start: min(t, max(0.0, a.duration - d)), capBottom: false, maxDur: a.duration.toDouble())); made++;
           }
           continue;
         }
-        reel.segs.add(Seg(f.path, caption: reel.mode == 'story' ? reel.captions[made % reel.captions.length] : '', grade: reel.grade, dur: d, start: max(0.0, (a.duration - d) * Random().nextDouble()), capBottom: made.isOdd, maxDur: a.duration.toDouble())); made++;
+        reel.segs.add(Seg(f.path, caption: reel.mode == 'story' ? reel.captions[made % reel.captions.length] : '', grade: reel.grade, dur: d, start: max(0.0, (a.duration - d) * Random().nextDouble()), capBottom: false, maxDur: a.duration.toDouble())); made++;
       }
+      setState(() => status = 'Framing you in each shot...');
+      var low = 0, top = 0;
+      for (final s in reel.segs) { final fa = await g.faceAt(s.path, s.start); if (fa != null) { s.fx = fa[0]; s.pos = fa[1] < 0.5 ? 'low' : 'top'; if (fa[1] < 0.5) { low++; } else { top++; } } }
+      if (low + top > 0) reel.capPos = low >= top ? 'low' : 'top';
       if (reel.segs.isEmpty) throw 'No usable clips found';
       if (mounted && reel.fallback) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Offline idea used. Gemini said: ${Ai.lastError.isEmpty ? "no key" : Ai.lastError}')));
       if (!mounted) return;
