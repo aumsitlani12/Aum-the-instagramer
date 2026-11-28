@@ -47,7 +47,8 @@ class _H extends State<Home> {
       setState(() => status = 'Framing you in each shot...');
       var low = 0, top = 0;
       for (final s in reel.segs) { final fa = await g.faceAt(s.path, s.start); if (fa != null) { s.fx = fa[0]; s.pos = fa[1] < 0.5 ? 'low' : 'top'; if (fa[1] < 0.5) { low++; } else { top++; } } }
-      if (low + top > 0) reel.capPos = low >= top ? 'low' : 'top';
+      if (low + top > 0) { reel.capPos = low >= top ? 'low' : 'top'; }
+      else { reel.capPos = 'low'; if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Face framing unavailable (${Gallery.dbg}); text placed low'))); }
       if (reel.segs.isEmpty) throw 'No usable clips found';
       if (mounted && reel.fallback) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Offline idea used. Gemini said: ${Ai.lastError.isEmpty ? "no key" : Ai.lastError}')));
       if (!mounted) return;

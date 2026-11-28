@@ -5,8 +5,9 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'engine.dart';
 class Gallery {
+  static String dbg = '';
   final _fd = FaceDetector(options: FaceDetectorOptions(performanceMode: FaceDetectorMode.fast, enableClassification: true));
-  static final _skip = RegExp(r'screen|record|download|movie|status|telegram|snap|save', caseSensitive: false);
+  static final _skip = RegExp(r'screen|record|download|movie|status|telegram|snap|save|\baum\b', caseSensitive: false);
   Future<List<AssetPathEntity>> albums() async {
     final ps = await PhotoManager.requestPermissionExtend();
     if (!ps.hasAccess) throw 'Please allow gallery access';
@@ -38,13 +39,13 @@ class Gallery {
   // Face center (x, y as 0..1 of the frame) of the largest face at time t, or null.
   Future<List<double>?> faceAt(String path, double t) async {
     try {
-      final p = await Engine.frame(path, t, w: 360); if (p == null) return null;
+      final p = await Engine.frame(path, t, w: 360); if (p == null) { dbg = 'no frame'; return null; }
       final codec = await ui.instantiateImageCodec(await File(p).readAsBytes()); final im = (await codec.getNextFrame()).image;
       final w = im.width.toDouble(), h = im.height.toDouble(); im.dispose();
-      final faces = await _fd.processImage(InputImage.fromFilePath(p)); if (faces.isEmpty) return null;
-      faces.sort((a, b) => b.boundingBox.height.compareTo(a.boundingBox.height));
-      final c = faces.first.boundingBox.center; return [(c.dx / w).clamp(0.0, 1.0).toDouble(), (c.dy / h).clamp(0.0, 1.0).toDouble()];
-    } catch (_) { return null; }
+      final faces = await _fd.processImage(InputImage.fromFilePath(p)); if (faces.isEmpty) { dbg = 'no face seen'; return null; }
+      var big = faces.first; for (final f in faces) { if (f.boundingBox.height > big.boundingBox.height) big = f; }
+      final c = big.boundingBox.center; return [(c.dx / w).clamp(0.0, 1.0).toDouble(), (c.dy / h).clamp(0.0, 1.0).toDouble()];
+    } catch (e) { dbg = '$e'; return null; }
   }
   // Best moments of a long video: 14 quick seeks (fast), scores faces by size + smile, picks times 6s+ apart.
   Future<List<double>> moments(AssetEntity a, {int k = 2}) async {

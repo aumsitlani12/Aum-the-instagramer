@@ -19,6 +19,15 @@ class _E extends State<Editor> {
   @override void initState() { super.initState(); for (final s in segs) _thumb(s); WidgetsBinding.instance.addPostFrameCallback((_) => render()); }
   @override void dispose() { vc?.dispose(); super.dispose(); }
   Future<void> _thumb(Seg s) async { final p = await Engine.frame(s.path, s.start, w: 200); if (p != null) { final d = await File(p).readAsBytes(); if (mounted) setState(() => s.thumb = d); } }
+  Future<void> save() async {
+    if (out == null) return;
+    String msg;
+    try {
+      await PhotoManager.editor.saveVideo(File(out!), title: 'Aum_${DateTime.now().millisecondsSinceEpoch}.mp4', relativePath: 'Movies/Aum');
+      msg = 'Saved to your gallery (Movies/Aum)';
+    } catch (e) { msg = 'Could not save: $e'; }
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
   Future<void> render() async {
     setState(() => busy = true);
     try {
@@ -55,7 +64,7 @@ class _E extends State<Editor> {
     ])));
   }));
   @override Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.reel.title), actions: [IconButton(icon: const Icon(Icons.ios_share), onPressed: out == null ? null : () => Share.shareXFiles([XFile(out!)]))]),
+    appBar: AppBar(title: Text(widget.reel.title), actions: [IconButton(icon: const Icon(Icons.download), onPressed: (out == null || busy) ? null : save), IconButton(icon: const Icon(Icons.ios_share), onPressed: out == null ? null : () => Share.shareXFiles([XFile(out!)]))]),
     body: Column(children: [
       Expanded(child: Center(child: busy || vc == null ? const CircularProgressIndicator() : AspectRatio(aspectRatio: 9 / 16, child: VideoPlayer(vc!)))),
       Padding(padding: const EdgeInsets.all(8), child: Text('Style: ${widget.reel.style}. Tap a clip to edit, drag to reorder.')),
@@ -84,7 +93,8 @@ class _E extends State<Editor> {
       ])),
       SafeArea(child: Padding(padding: const EdgeInsets.all(8), child: Row(children: [
         Expanded(child: OutlinedButton(onPressed: busy ? null : render, child: const Text('Re-render'))),
-        const SizedBox(width: 8), Expanded(child: FilledButton(onPressed: out == null ? null : () => Share.shareXFiles([XFile(out!)]), child: const Text('Share to Instagram'))),
+        const SizedBox(width: 6), Expanded(child: FilledButton.tonal(onPressed: (out == null || busy) ? null : save, child: const Text('Save'))),
+        const SizedBox(width: 6), Expanded(child: FilledButton(onPressed: out == null ? null : () => Share.shareXFiles([XFile(out!)]), child: const Text('Share'))),
       ]))),
     ]));
 }
