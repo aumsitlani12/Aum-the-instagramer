@@ -1,5 +1,7 @@
 import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:photo_manager_image_provider/photo_manager_image_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -24,6 +26,7 @@ class _E extends State<Editor> {
       final p = await Engine.render(widget.reel);
       final old = vc; vc = VideoPlayerController.file(File(p)); await vc!.initialize(); await vc!.setLooping(true); await vc!.play(); out = p; old?.dispose();
     } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'))); }
+    if (mounted && Engine.level > 0) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(Engine.level == 1 ? 'Rendered in safe mode (simpler effects)' : 'Rendered without captions (device limit)')));
     if (mounted) setState(() => busy = false);
   }
   Future<void> replace(Seg s) async {
@@ -31,14 +34,14 @@ class _E extends State<Editor> {
       padding: const EdgeInsets.all(8), gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, mainAxisSpacing: 6, crossAxisSpacing: 6),
       itemCount: widget.assets.length, itemBuilder: (c, i) => GestureDetector(onTap: () => Navigator.pop(c, widget.assets[i]), child: AssetEntityImage(widget.assets[i], isOriginal: false, fit: BoxFit.cover))));
     if (a == null) return; final f = await a.file; if (f == null) return;
-    setState(() { s.path = f.path; s.start = 0; s.dur = s.dur.clamp(0.5, a.duration.toDouble()); }); _thumb(s);
+    setState(() { s.path = f.path; s.start = 0; s.maxDur = a.duration.toDouble(); s.dur = s.dur.clamp(0.5, a.duration.toDouble()); }); _thumb(s);
   }
   void edit(Seg s, int i) => showModalBottomSheet(context: context, isScrollControlled: true, builder: (c) => StatefulBuilder(builder: (c, set) {
     void u(VoidCallback f) { setState(f); set(() {}); }
     return Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(c).viewInsets.bottom + 16), child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
       TextFormField(initialValue: s.caption, decoration: const InputDecoration(labelText: 'Caption'), onChanged: (v) => s.caption = v),
-      Text('Length ${s.dur.toStringAsFixed(1)}s'), Slider(min: 0.5, max: 4, value: s.dur.clamp(0.5, 4), onChanged: (v) => u(() => s.dur = v)),
-      Text('Start ${s.start.toStringAsFixed(1)}s'), Slider(min: 0, max: 20, value: s.start.clamp(0, 20), onChanged: (v) => u(() => s.start = v)),
+      Text('Length ${s.dur.toStringAsFixed(1)}s'), Slider(min: 0.5, max: 4.0, value: s.dur.clamp(0.5, 4.0), onChanged: (v) => u(() => s.dur = v)),
+      Text('Start ${s.start.toStringAsFixed(1)}s'), Slider(min: 0.0, max: s.maxStart, value: s.start.clamp(0.0, s.maxStart), onChanged: (v) => u(() => s.start = v)),
       Text('Speed ${s.speed.toStringAsFixed(2)}x'), Slider(min: 0.25, max: 2, value: s.speed, onChanged: (v) => u(() => s.speed = v)),
       SwitchListTile(title: const Text('Reverse'), value: s.reverse, onChanged: (v) => u(() => s.reverse = v)),
       SwitchListTile(title: const Text('Caption at bottom'), value: s.capBottom, onChanged: (v) => u(() => s.capBottom = v)),
@@ -60,6 +63,17 @@ class _E extends State<Editor> {
         for (var i = 0; i < segs.length; i++) GestureDetector(key: ObjectKey(segs[i]), onTap: () => edit(segs[i], i), child: Container(width: 70, margin: const EdgeInsets.all(4),
           decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), image: segs[i].thumb == null ? null : DecorationImage(image: MemoryImage(segs[i].thumb!), fit: BoxFit.cover)),
           alignment: Alignment.bottomCenter, child: Text('${i + 1}', style: const TextStyle(fontWeight: FontWeight.bold)))),
+      ])),
+      SizedBox(height: 46, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 8), children: [
+        for (final c in ['pop', 'box', 'neon', 'gold']) Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(label: Text('Aa $c'), selected: widget.reel.capStyle == c, onSelected: (_) { setState(() => widget.reel.capStyle = c); render(); })),
+        Padding(padding: const EdgeInsets.only(right: 6), child: FilterChip(label: const Text('Film grain'), selected: widget.reel.grain, onSelected: (v) { setState(() => widget.reel.grain = v); render(); })),
+        Padding(padding: const EdgeInsets.only(right: 6), child: ActionChip(avatar: const Icon(Icons.music_note, size: 16), label: Text(widget.reel.music == null ? 'Add music' : 'Remove music'), onPressed: () async {
+          if (widget.reel.music != null) { setState(() => widget.reel.music = null); render(); return; }
+          final r = await FilePicker.platform.pickFiles(type: FileType.audio);
+          if (r != null && r.files.single.path != null) { widget.reel.music = r.files.single.path; render(); } })),
+        ActionChip(avatar: const Icon(Icons.tag, size: 16), label: const Text('Post kit'), onPressed: () {
+          final txt = '${widget.reel.post}\n\n${widget.reel.tags.map((t) => "#$t").join(" ")}';
+          showDialog(context: context, builder: (c) => AlertDialog(title: const Text('Caption + hashtags'), content: SelectableText(txt), actions: [TextButton(onPressed: () { Clipboard.setData(ClipboardData(text: txt)); Navigator.pop(c); }, child: const Text('Copy'))])); }),
       ])),
       SafeArea(child: Padding(padding: const EdgeInsets.all(8), child: Row(children: [
         Expanded(child: OutlinedButton(onPressed: busy ? null : render, child: const Text('Re-render'))),
