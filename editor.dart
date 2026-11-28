@@ -25,7 +25,7 @@ class _E extends State<Editor> {
       final p = await Engine.render(widget.reel);
       final old = vc; vc = VideoPlayerController.file(File(p)); await vc!.initialize(); await vc!.setLooping(true); await vc!.play(); out = p; old?.dispose();
     } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'))); }
-    if (mounted && Engine.level > 0) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(Engine.level == 1 ? 'Rendered in safe mode (simpler effects)' : 'Rendered without captions (device limit)')));
+    if (mounted && Engine.level > 0) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(Engine.level == 1 ? 'Rendered in safe mode (simpler effects)' : 'Rendered in basic mode (no captions or sound)')));
     if (mounted) setState(() => busy = false);
   }
   Future<void> replace(Seg s) async {
@@ -40,10 +40,11 @@ class _E extends State<Editor> {
     return Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(c).viewInsets.bottom + 16), child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
       TextFormField(initialValue: s.caption, decoration: const InputDecoration(labelText: 'Caption'), onChanged: (v) => s.caption = v),
       Text('Length ${s.dur.toStringAsFixed(1)}s'), Slider(min: 0.5, max: 4.0, value: s.dur.clamp(0.5, 4.0), onChanged: (v) => u(() => s.dur = v)),
-      Text('Start ${s.start.toStringAsFixed(1)}s'), Slider(min: 0.0, max: s.maxStart, value: s.start.clamp(0.0, s.maxStart), onChanged: (v) => u(() => s.start = v)),
+      Text('Start ${s.start.toStringAsFixed(1)}s'), Slider(min: 0.0, max: s.maxStart, value: s.start.clamp(0.0, s.maxStart), onChanged: (v) => u(() => s.start = v), onChangeEnd: (v) => _thumb(s)),
       Text('Speed ${s.speed.toStringAsFixed(2)}x'), Slider(min: 0.25, max: 2, value: s.speed, onChanged: (v) => u(() => s.speed = v)),
       SwitchListTile(title: const Text('Reverse'), value: s.reverse, onChanged: (v) => u(() => s.reverse = v)),
       SwitchListTile(title: const Text('Caption at bottom'), value: s.capBottom, onChanged: (v) => u(() => s.capBottom = v)),
+      ListTile(leading: const Icon(Icons.rotate_right), title: Text('Rotate 90 (now ${s.rot})'), onTap: () => u(() => s.rot = (s.rot + 90) % 360)),
       Wrap(spacing: 8, children: [for (final g in Engine.grades.keys) ChoiceChip(label: Text(g), selected: s.grade == g, onSelected: (_) => u(() => s.grade = g))]),
       Row(children: [
         TextButton.icon(onPressed: () { Navigator.pop(c); replace(s); }, icon: const Icon(Icons.swap_horiz), label: const Text('Replace')),
@@ -64,14 +65,21 @@ class _E extends State<Editor> {
           alignment: Alignment.bottomCenter, child: Text('${i + 1}', style: const TextStyle(fontWeight: FontWeight.bold)))),
       ])),
       SizedBox(height: 46, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 8), children: [
-        for (final c in ['pop', 'box', 'neon', 'gold']) Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(label: Text('Aa $c'), selected: widget.reel.capStyle == c, onSelected: (_) { setState(() => widget.reel.capStyle = c); render(); })),
+        for (final c in ['soft', 'yellow', 'pop', 'box', 'neon', 'gold']) Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(label: Text('Aa $c'), selected: widget.reel.capStyle == c, onSelected: (_) { setState(() => widget.reel.capStyle = c); render(); })),
+        Padding(padding: const EdgeInsets.only(right: 6), child: FilterChip(label: const Text('Original sound'), selected: widget.reel.orig, onSelected: (v) { setState(() => widget.reel.orig = v); render(); })),
+        Padding(padding: const EdgeInsets.only(right: 6), child: FilterChip(label: const Text('AI voice'), selected: widget.reel.voice != null && widget.reel.voiceOn, onSelected: widget.reel.voice == null ? null : (v) { setState(() => widget.reel.voiceOn = v); render(); })),
         Padding(padding: const EdgeInsets.only(right: 6), child: FilterChip(label: const Text('Film grain'), selected: widget.reel.grain, onSelected: (v) { setState(() => widget.reel.grain = v); render(); })),
         Padding(padding: const EdgeInsets.only(right: 6), child: ActionChip(avatar: const Icon(Icons.music_note, size: 16), label: Text(widget.reel.music == null ? 'Add music' : 'Remove music'), onPressed: () async {
           if (widget.reel.music != null) { setState(() => widget.reel.music = null); render(); return; }
           final r = await FilePicker.platform.pickFiles(type: FileType.audio);
           if (r != null && r.files.single.path != null) { widget.reel.music = r.files.single.path; render(); } })),
+        Padding(padding: const EdgeInsets.only(right: 6), child: ActionChip(avatar: const Icon(Icons.edit, size: 16), label: const Text('Edit text'), onPressed: () {
+          if (widget.reel.mode == 'story') { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Tap a clip to edit its caption'))); return; }
+          final ctl = TextEditingController(text: widget.reel.statement.join(' | '));
+          showDialog(context: context, builder: (c) => AlertDialog(title: const Text('Reel text (use | to split parts)'), content: TextField(controller: ctl, maxLines: 6),
+            actions: [TextButton(onPressed: () { final p = ctl.text.split('|').map((x) => x.trim()).where((x) => x.isNotEmpty).take(3).toList(); if (p.isNotEmpty) widget.reel.statement = p; Navigator.pop(c); render(); }, child: const Text('Apply'))])); })),
         ActionChip(avatar: const Icon(Icons.tag, size: 16), label: const Text('Post kit'), onPressed: () {
-          final txt = '${widget.reel.post}\n\n${widget.reel.tags.map((t) => "#$t").join(" ")}';
+          final txt = '${widget.reel.post}\n\n${widget.reel.tags.map((t) => "#$t").join(" ")}${widget.reel.musicIdea.isEmpty ? "" : "\n\nMusic idea: ${widget.reel.musicIdea}"}';
           showDialog(context: context, builder: (c) => AlertDialog(title: const Text('Caption + hashtags'), content: SelectableText(txt), actions: [TextButton(onPressed: () { Clipboard.setData(ClipboardData(text: txt)); Navigator.pop(c); }, child: const Text('Copy'))])); }),
       ])),
       SafeArea(child: Padding(padding: const EdgeInsets.all(8), child: Row(children: [

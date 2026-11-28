@@ -1,23 +1,31 @@
 import 'dart:typed_data';
 class Seg {
-  String path, caption, grade; double start, dur, speed, maxDur; bool reverse, capBottom; Uint8List? thumb;
-  Seg(this.path, {this.caption = '', this.grade = 'punch', this.start = 0, this.dur = 1.5, this.speed = 1, this.maxDur = 20, this.reverse = false, this.capBottom = false});
+  String path, caption, grade; double start, dur, speed, maxDur; bool reverse, capBottom; Uint8List? thumb; int rot = 0; bool? hasAudio;
+  Seg(this.path, {this.caption = '', this.grade = 'natural', this.start = 0, this.dur = 2.5, this.speed = 1, this.maxDur = 20, this.reverse = false, this.capBottom = false});
   double get maxStart => maxDur - 0.5 < 0.1 ? 0.1 : maxDur - 0.5;
-  Seg copy() => Seg(path, caption: caption, grade: grade, start: start, dur: dur, speed: speed, maxDur: maxDur, reverse: reverse, capBottom: capBottom)..thumb = thumb;
+  Seg copy() => Seg(path, caption: caption, grade: grade, start: start, dur: dur, speed: speed, maxDur: maxDur, reverse: reverse, capBottom: capBottom)..thumb = thumb..rot = rot..hasAudio = hasAudio;
 }
 class Reel {
   String title, style, hook, grade, capStyle, accent, post; double pace; List<String> captions, tags;
-  List<Seg> segs = []; String? music; bool grain = true, fallback = false;
+  List<Seg> segs = []; String? music, voice; bool grain = false, fallback = false, voiceOn = true, orig = false; double voiceSecs = 0;
+  String mode = 'statement', font = 'serif', capPos = 'mid', musicIdea = ''; List<String> statement = []; int clips = 4;
   Reel(this.title, this.style, this.hook, this.grade, this.capStyle, this.accent, this.post, this.pace, this.captions, this.tags);
   factory Reel.fromJson(Map j) {
     String s(String k, String d) => (j[k] ?? d).toString();
-    final caps = List<String>.from((j['captions'] ?? []).map((e) => e.toString()));
-    if (caps.length < 3) caps.addAll(['Watch this', 'Wait for it', 'Level up']);
-    final g = s('grade', ''), c = s('capStyle', ''), a = s('accent', '').replaceAll('#', '');
-    return Reel(s('title', 'My Reel'), s('style', 'fresh vibe'), s('hook', caps.first), ['punch', 'cinematic', 'moody', 'warm'].contains(g) ? g : 'punch',
-      ['pop', 'box', 'neon', 'gold'].contains(c) ? c : 'pop', RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(a) ? a : 'FFD400', s('post', ''),
-      ((j['pace'] ?? 1.5) as num).toDouble().clamp(0.8, 2.5), caps, List<String>.from((j['tags'] ?? []).map((e) => e.toString())));
+    List<String> l(String k) => List<String>.from((j[k] ?? []).map((e) => e.toString()));
+    final caps = l('captions'), st = l('statement'); final g = s('grade', 'natural'), c = s('capStyle', 'soft'), a = s('accent', '').replaceAll('#', '');
+    final r = Reel(s('title', 'My Reel'), s('style', 'calm story'), st.isNotEmpty ? st.first : (caps.isNotEmpty ? caps.first : 'be picky'),
+      ['natural', 'punch', 'cinematic', 'moody', 'warm'].contains(g) ? g : 'natural', ['soft', 'yellow', 'pop', 'box', 'neon', 'gold'].contains(c) ? c : 'soft',
+      RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(a) ? a : 'FFE23B', s('post', ''), ((j['pace'] ?? 2.5) as num).toDouble().clamp(1.2, 4.0), caps, l('tags'));
+    r.mode = (s('mode', 'statement') == 'story' && caps.length >= 2) ? 'story' : 'statement';
+    r.statement = st.isNotEmpty ? st.take(3).toList() : [caps.isNotEmpty ? caps.first : 'be picky. everything you want, exists.'];
+    r.font = s('font', 'serif') == 'sans' ? 'sans' : 'serif';
+    r.capPos = ['mid', 'top', 'low'].contains(s('capPos', 'mid')) ? s('capPos', 'mid') : 'mid';
+    r.clips = ((j['clips'] ?? 4) as num).toInt().clamp(3, 6); r.musicIdea = s('music', '');
+    return r;
   }
-  static Reel offline(String t) => Reel('Level Up', 'bold energy', 'No excuses', 'punch', 'pop', 'FFD400', '${t.isEmpty ? "Your journey" : t}. Keep going.', 1.3,
-    ['Nobody is coming to save you', 'So save yourself', 'One more rep', 'Then one more', 'Future you says thanks', 'Follow for the grind'], ['reels', 'motivation', 'fyp'])..fallback = true;
+  static Reel offline(String t) {
+    final r = Reel('Be Picky', 'calm statement', 'be picky', 'natural', 'soft', 'FFE23B', '${t.isEmpty ? "Standards, not luck" : t}.', 2.5, [], ['reels', 'mindset', 'fyp']);
+    r.statement = ['be picky.', 'everything you want, exists.']; r.fallback = true; return r;
+  }
 }
