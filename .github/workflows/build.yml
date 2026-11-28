@@ -1,0 +1,32 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: subosito/flutter-action@v2
+        with: {channel: stable, cache: true}
+      - name: Arrange files and font
+        run: |
+          mkdir -p lib assets
+          for f in *.dart; do mv "$f" lib/; done
+          curl -L -o assets/font.ttf https://github.com/google/fonts/raw/main/ofl/poppins/Poppins-Bold.ttf
+      - name: Create Android project
+        run: flutter create . --platforms=android --project-name aum --org com.aum
+      - name: Patch minSdk and permissions
+        run: |
+          sed -i 's/flutter.minSdkVersion/24/' android/app/build.gradle*
+          printf '%s\n' '<uses-permission android:name="android.permission.INTERNET"/>' '<uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>' '<uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>' '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>' > perms.txt
+          sed -i '/<manifest/r perms.txt' android/app/src/main/AndroidManifest.xml
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Aum-the-Instagramer-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
