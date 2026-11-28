@@ -1,0 +1,20 @@
+name: aum
+description: Aum the Instagramer - auto reel director
+publish_to: none
+version: 1.0.0+1
+environment: {sdk: '>=3.3.0 <4.0.0'}
+dependencies:
+  flutter: {sdk: flutter}
+  photo_manager: any
+  photo_manager_image_provider: any
+  google_mlkit_face_detection: any
+  video_thumbnail: any
+  ffmpeg_kit_flutter_new: any
+  video_player: any
+  share_plus: any
+  shared_preferences: any
+  http: any
+  path_provider: any
+flutter:
+  uses-material-design: true
+  assets: [assets/font.ttf]
