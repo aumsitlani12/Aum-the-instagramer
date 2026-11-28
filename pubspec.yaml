@@ -13,7 +13,7 @@ dependencies:
   share_plus: any
   shared_preferences: any
   http: any
-  file_picker: any
+  file_picker: ">=10.0.0 <11.0.0"
   path_provider: any
 flutter:
   uses-material-design: true
