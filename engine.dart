@@ -15,15 +15,22 @@ class Engine {
     'moody': 'eq=contrast=1.2:brightness=-0.04:saturation=0.85',
     'warm': 'colorbalance=rs=0.1:bs=-0.1,eq=saturation=1.2',
   };
-  static const _serif = 'https://github.com/google/fonts/raw/main/ofl/playfairdisplay/PlayfairDisplay%5Bwght%5D.ttf';
-  static Future<String> font(String k) async {
+  static const _fb = 'https://github.com/google/fonts/raw/main/ofl/';
+  static const fonts = {
+    'poppins-medium': ['Poppins Medium', 'poppins/Poppins-Medium.ttf'], 'poppins-regular': ['Poppins', 'poppins/Poppins-Regular.ttf'], 'poppins-semibold': ['Poppins Semibold', 'poppins/Poppins-SemiBold.ttf'],
+    'poppins-bold': ['Poppins Bold', 'poppins/Poppins-Bold.ttf'], 'montserrat': ['Montserrat', 'montserrat/Montserrat%5Bwght%5D.ttf'], 'inter': ['Inter', 'inter/Inter%5Bopsz%2Cwght%5D.ttf'],
+    'roboto': ['Roboto', 'roboto/Roboto%5Bwdth%2Cwght%5D.ttf'], 'dmsans': ['DM Sans', 'dmsans/DMSans%5Bopsz%2Cwght%5D.ttf'], 'playfair': ['Playfair (serif)', 'playfairdisplay/PlayfairDisplay%5Bwght%5D.ttf'],
+    'bebas': ['Bebas Neue', 'bebasneue/BebasNeue-Regular.ttf'], 'anton': ['Anton', 'anton/Anton-Regular.ttf'], 'oswald': ['Oswald', 'oswald/Oswald%5Bwght%5D.ttf'],
+    'caveat': ['Caveat (hand)', 'caveat/Caveat%5Bwght%5D.ttf'], 'pacifico': ['Pacifico', 'pacifico/Pacifico-Regular.ttf'], 'lobster': ['Lobster', 'lobster/Lobster-Regular.ttf'],
+  };
+  static Future<String> font(String id) async {
     final dir = await getTemporaryDirectory(); final base = File('${dir.path}/f.ttf');
     if (!base.existsSync()) await base.writeAsBytes((await rootBundle.load('assets/font.ttf')).buffer.asUint8List());
-    if (k != 'serif') return base.path;
-    final f = File('${(await getApplicationDocumentsDirectory()).path}/font_serif.ttf');
+    final e = fonts[id]; if (e == null) return base.path;
+    final f = File('${(await getApplicationDocumentsDirectory()).path}/font_$id.ttf');
     if (f.existsSync() && f.lengthSync() > 20000) return f.path;
     try {
-      final r = await http.get(Uri.parse(_serif)).timeout(const Duration(seconds: 20));
+      final r = await http.get(Uri.parse('$_fb${e[1]}')).timeout(const Duration(seconds: 20));
       if (r.statusCode == 200 && r.bodyBytes.length > 20000) { await f.writeAsBytes(r.bodyBytes); return f.path; }
     } catch (_) {}
     return base.path;
@@ -46,34 +53,38 @@ class Engine {
     for (var l = 0; l < 3; l++) { try { final p = await _run(r, l); level = l; return p; } catch (_) {} }
     throw 'Could not render. Try replacing the clips.';
   }
-  static String _wrap(String t, int sz) {
-    final cpl = max(10, (1800 / sz).floor()); final lines = <String>[]; var cur = '';
+  static String _wrap(String t, int sz, double wf) {
+    final cpl = max(8, (wf * 1080 / (sz * 0.55)).floor()); final lines = <String>[]; var cur = '';
     for (final w in t.trim().split(RegExp(r'\s+'))) { if (cur.isEmpty) { cur = w; } else if (cur.length + 1 + w.length <= cpl) { cur += ' $w'; } else { lines.add(cur); cur = w; } }
     if (cur.isNotEmpty) lines.add(cur); return lines.join('\n');
   }
-  static String _cap(Reel r, Seg? s, String fontPath, String tf, double a, double b, int sz, int lv) {
-    final c = '0x${r.accent}';
-    final st = {'soft': 'fontcolor=white:borderw=1:bordercolor=black@0.5:shadowx=3:shadowy=3:shadowcolor=black@0.85:box=1:boxcolor=black@0.18:boxborderw=14', 'yellow': 'fontcolor=0xFFE23B:shadowx=3:shadowy=3:shadowcolor=black@0.7',
-      'pop': 'fontcolor=white:borderw=6:bordercolor=black@0.85:shadowx=3:shadowy=3', 'box': 'fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=26',
-      'neon': 'fontcolor=$c:borderw=4:bordercolor=white:shadowx=2:shadowy=2:shadowcolor=black', 'gold': 'fontcolor=$c:borderw=6:bordercolor=black'}[r.capStyle] ?? 'fontcolor=white';
-    final pos = s?.pos ?? ((s != null && s.capBottom) ? 'low' : r.capPos);
-    final base = pos == 'top' ? 'h*0.12' : pos == 'low' ? 'h*0.70' : '(h-text_h)/2';
-    final y = lv == 0 ? "'($base)+40*max(0,1-(t-$a)/0.3)'" : "'$base'"; final al = lv == 0 ? ":alpha='min(1,(t-$a)/0.3)'" : '';
-    return "drawtext=fontfile=$fontPath:textfile=$tf:fontsize=$sz:line_spacing=10:$st:x=(w-text_w)/2:y=$y$al:enable='between(t,$a,$b)'${lv == 0 ? ':text_align=C' : ''}";
+  static String _cap(Reel r, Seg? s, String fp, String tf, double a, double b, int lv) {
+    final sz = r.tsize.round(); final o = <String>['fontcolor=0x${r.tcolor}'];
+    if (r.tshadow) o.add('shadowx=2:shadowy=2:shadowcolor=black@0.6');
+    if (r.toutline) o.add('borderw=${max(2, (sz / 14).round())}:bordercolor=black@0.85');
+    if (r.tbox) o.add('box=1:boxcolor=black@0.45:boxborderw=${(sz * 0.35).round()}');
+    final ty = s?.pos == 'low' ? 0.76 : s?.pos == 'top' ? 0.2 : (r.ty ?? (r.capPos == 'low' ? 0.76 : r.capPos == 'top' ? 0.2 : 0.5)); final tx = r.tx ?? 0.5;
+    final x = "'max(20,min(w-text_w-20,w*$tx-text_w/2))'";
+    final y = lv == 0 ? "'max(20,min(h-text_h-20,h*$ty-text_h/2+40*max(0,1-(t-$a)/0.3)))'" : "'max(20,min(h-text_h-20,h*$ty-text_h/2))'";
+    final al = lv == 0 ? ":alpha='min(1,(t-$a)/0.3)'" : '';
+    return "drawtext=fontfile=$fp:textfile=$tf:fontsize=$sz:line_spacing=${(sz * 0.25).round()}:${o.join(':')}:x=$x:y=$y$al:enable='between(t,$a,$b)'${lv == 0 ? ':text_align=C' : ''}";
   }
   static Future<String> _run(Reel r, int lv) async {
-    final dir = await getTemporaryDirectory(); final fp = await font(r.capStyle == 'yellow' ? 'sans' : r.font);
+    final dir = await getTemporaryDirectory(); final fp = await font(r.tfont);
     final args = <String>['-y']; final fc = StringBuffer(); var total = 0.0; final n = r.segs.length; final useOrig = r.orig && lv < 2; final ods = <double>[];
     for (var i = 0; i < n; i++) {
       final s = r.segs[i]; final d = s.dur.clamp(0.4, max(0.4, s.maxDur - s.start)).toDouble(); final od = d / s.speed; total += od; ods.add(od);
       args.addAll(['-ss', '${s.start}', '-t', '$d', '-i', s.path]);
       final p = <String>[];
       if (s.rot == 90) { p.add('transpose=1'); } else if (s.rot == 180) { p.addAll(['transpose=1', 'transpose=1']); } else if (s.rot == 270) { p.add('transpose=2'); }
-      p.addAll(['scale=1134:2016:force_original_aspect_ratio=increase', s.fx != null ? "crop=1134:2016:x='min(iw-ow,max(0,${s.fx}*iw-ow/2))':y='(ih-oh)/2'" : 'crop=1134:2016']);
+      final zf = s.zoom < 1 ? 1.0 : s.zoom; int ev(double v) => (v / 2).round() * 2;
+      p.addAll(['scale=${ev(1134 * zf)}:${ev(2016 * zf)}:force_original_aspect_ratio=increase', s.fx != null ? "crop=1134:2016:x='min(iw-ow,max(0,${s.fx}*iw-ow/2))':y='(ih-oh)/2'" : 'crop=1134:2016']);
       if (s.reverse) p.add('reverse');
       p.addAll(['setpts=(PTS-STARTPTS)/${s.speed}', 'fps=30']);
       p.add(lv == 0 ? "crop=1080:1920:x='(iw-ow)*${i.isEven ? "min(1,t/$od)" : "max(0,1-t/$od)"}':y='(ih-oh)/2'" : 'crop=1080:1920');
+      if (s.flip) p.add('hflip');
       p.addAll(['setsar=1', grades[s.grade] ?? grades['natural']!]);
+      if (s.bri != 0 || s.con != 1 || s.sat != 1) p.add('eq=brightness=${s.bri}:contrast=${s.con}:saturation=${s.sat}');
       if (lv == 0) { p.add('vignette=PI/8'); if (r.grain) p.add('noise=alls=6:allf=t'); p.add('fade=t=in:st=0:d=0.1'); if (i == n - 1) p.add('fade=t=out:st=${max(0.0, od - 0.3)}:d=0.3'); }
       fc.write('[$i:v]${p.join(",")}[v$i];');
       if (useOrig) {
@@ -96,9 +107,9 @@ class Engine {
     }
     var last = 'cat';
     for (var j = 0; j < wins.length; j++) {
-      final text = wins[j][0] as String; final sz = text.length <= 30 ? 58 : text.length <= 60 ? 52 : text.length <= 120 ? 46 : 42;
-      final tf = File('${dir.path}/cap_$j.txt'); await tf.writeAsString(_wrap(text, sz));
-      fc.write(';[$last]${_cap(r, r.mode == 'story' ? r.segs[min(wins[j][3] as int, n - 1)] : null, fp, tf.path, wins[j][1] as double, wins[j][2] as double, sz, lv)}[c$j]'); last = 'c$j';
+      var text = wins[j][0] as String; if (r.tupper) text = text.toUpperCase(); final sz = r.tsize.round();
+      final tf = File('${dir.path}/cap_$j.txt'); await tf.writeAsString(_wrap(text, sz, r.twidth));
+      fc.write(';[$last]${_cap(r, r.mode == 'story' ? r.segs[min(wins[j][3] as int, n - 1)] : null, fp, tf.path, wins[j][1] as double, wins[j][2] as double, lv)}[c$j]'); last = 'c$j';
     }
     fc.write(';[$last]format=yuv420p[out]');
     var idx = n; final mix = <String>[];

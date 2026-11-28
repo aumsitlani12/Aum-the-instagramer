@@ -18,7 +18,10 @@ class Gallery {
     var use = (ids != null && ids.isNotEmpty) ? all.where((p) => ids.contains(p.id)).toList() : all.where((p) => !p.isAll && !_skip.hasMatch(p.name)).toList();
     if (use.isEmpty) use = all.where((p) => p.isAll).toList();
     final out = <AssetEntity>[]; final seen = <String>{};
-    for (final p in use) { for (final a in await p.getAssetListPaged(page: 0, size: 50)) { if (a.duration >= 2 && seen.add(a.id)) out.add(a); } }
+    for (final p in use) {
+      final total = await p.assetCountAsync;
+      for (var pg = 0; pg * 100 < total; pg++) { for (final a in await p.getAssetListPaged(page: pg, size: 100)) { if (a.duration >= 2 && seen.add(a.id)) out.add(a); } }
+    }
     if (out.isEmpty) throw 'No videos found in the chosen source';
     return out;
   }
