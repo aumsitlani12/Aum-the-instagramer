@@ -1,6 +1,6 @@
 import 'package:photo_manager/photo_manager.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
-import 'package:video_thumbnail/video_thumbnail.dart';
+import 'engine.dart';
 class Gallery {
   final _fd = FaceDetector(options: FaceDetectorOptions(performanceMode: FaceDetectorMode.fast));
   Future<List<AssetEntity>> videos() async {
@@ -17,10 +17,10 @@ class Gallery {
     for (final a in all) {
       try {
         final f = await a.file; if (f == null) continue;
-        final t = await VideoThumbnail.thumbnailFile(video: f.path, imageFormat: ImageFormat.JPEG, timeMs: a.duration * 500, quality: 50);
+        final t = await Engine.frame(f.path, a.duration / 2.0, w: 720);
         if (t == null) continue;
         final faces = await _fd.processImage(InputImage.fromFilePath(t));
-        if (faces.any((x) => x.boundingBox.height > 120)) out.add(a);
+        if (faces.any((x) => x.boundingBox.height > 110)) out.add(a);
       } catch (_) {}
     }
     return out;

@@ -12,6 +12,14 @@ class Engine {
     'moody': 'eq=contrast=1.2:brightness=-0.04:saturation=0.85',
     'warm': 'colorbalance=rs=0.1:bs=-0.1,eq=saturation=1.2',
   };
+  static Future<String?> frame(String path, double t, {int w = 360}) async {
+    try {
+      final dir = await getTemporaryDirectory();
+      final o = '${dir.path}/th_${path.hashCode}_${(t * 10).round()}_$w.jpg';
+      final s = await FFmpegKit.executeWithArguments(['-y', '-ss', '$t', '-i', path, '-frames:v', '1', '-vf', 'scale=$w:-2', '-q:v', '4', o]);
+      return ReturnCode.isSuccess(await s.getReturnCode()) && File(o).existsSync() ? o : null;
+    } catch (_) { return null; }
+  }
   static int level = 0; // 0 premium, 1 safe, 2 bare (no captions)
   static Future<String> render(Reel r) async {
     for (var l = 0; l < 3; l++) { try { final p = await _run(r, l); level = l; return p; } catch (_) {} }

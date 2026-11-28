@@ -6,7 +6,6 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:photo_manager_image_provider/photo_manager_image_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
-import 'package:video_thumbnail/video_thumbnail.dart';
 import 'engine.dart';
 import 'models.dart';
 class Editor extends StatefulWidget {
@@ -19,7 +18,7 @@ class _E extends State<Editor> {
   List<Seg> get segs => widget.reel.segs;
   @override void initState() { super.initState(); for (final s in segs) _thumb(s); WidgetsBinding.instance.addPostFrameCallback((_) => render()); }
   @override void dispose() { vc?.dispose(); super.dispose(); }
-  Future<void> _thumb(Seg s) async { final d = await VideoThumbnail.thumbnailData(video: s.path, imageFormat: ImageFormat.JPEG, timeMs: (s.start * 1000).toInt(), maxWidth: 200, quality: 50); if (mounted) setState(() => s.thumb = d); }
+  Future<void> _thumb(Seg s) async { final p = await Engine.frame(s.path, s.start, w: 200); if (p != null) { final d = await File(p).readAsBytes(); if (mounted) setState(() => s.thumb = d); } }
   Future<void> render() async {
     setState(() => busy = true);
     try {
