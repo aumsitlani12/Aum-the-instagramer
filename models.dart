@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:typed_data';
 class Seg {
   String path, caption, grade; double start, dur, speed, maxDur; bool reverse, capBottom; Uint8List? thumb; int rot = 0; bool? hasAudio;
@@ -25,7 +26,9 @@ class Reel {
     return r;
   }
   static Reel offline(String t) {
-    final r = Reel('Be Picky', 'calm statement', 'be picky', 'natural', 'soft', 'FFE23B', '${t.isEmpty ? "Standards, not luck" : t}.', 2.5, [], ['reels', 'mindset', 'fyp']);
-    r.statement = ['be picky.', 'everything you want, exists.']; r.fallback = true; return r;
+    const ideas = [['be picky.', 'everything you want, exists.'], ['being liked by everyone is a clowns job btw'], ['the less you care, the more you...', 'live.'],
+      ['if you see me typing for too long just give me time because im either trying to find an emoji or fighting autocorrect'], ['do it.', 'they gonna judge you anyway.'], ['soft life is a decision, not a salary'], ['nobody is coming to save you', 'so build the life you want']];
+    final r = Reel('My Reel', 'calm statement', 'text', 'natural', 'soft', 'FFE23B', '${t.isEmpty ? "Standards, not luck" : t}.', 2.5, [], ['reels', 'mindset', 'fyp']);
+    r.statement = ideas[Random().nextInt(ideas.length)]; r.title = r.statement.first; r.fallback = true; return r;
   }
 }

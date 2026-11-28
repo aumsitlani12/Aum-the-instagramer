@@ -45,7 +45,7 @@ class _H extends State<Home> {
         reel.segs.add(Seg(f.path, caption: reel.mode == 'story' ? reel.captions[made % reel.captions.length] : '', grade: reel.grade, dur: d, start: max(0.0, (a.duration - d) * Random().nextDouble()), capBottom: made.isOdd, maxDur: a.duration.toDouble())); made++;
       }
       if (reel.segs.isEmpty) throw 'No usable clips found';
-      if (mounted && reel.fallback) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Offline idea used (AI unavailable). Check your key or internet.')));
+      if (mounted && reel.fallback) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Offline idea used. Gemini said: ${Ai.lastError.isEmpty ? "no key" : Ai.lastError}')));
       if (!mounted) return;
       await Navigator.push(context, MaterialPageRoute(builder: (_) => Editor(reel, all)));
     } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'))); }

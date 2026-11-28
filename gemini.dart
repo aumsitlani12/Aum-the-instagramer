@@ -19,25 +19,14 @@ class Gemini {
         '"captions":[one line per clip, used when mode is story],"font":"serif|sans","capStyle":"soft|yellow|pop|box","capPos":"mid|top|low","grade":"natural|cinematic|moody|warm|punch",'
         '"clips":3-6,"pace":seconds per clip 1.8-4,"accent":"6-digit hex","post":"short Instagram caption","tags":[8 hashtags without #],'
         '"music":"the ideal song mood plus 3 song-type ideas to search in Instagram audio"}';
-    for (final m in ['gemini-2.5-flash', 'gemini-2.0-flash']) {
-      for (var t = 0; t < 2; t++) {
-        try {
-          final r = await http.post(Uri.parse('https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent?key=$key'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 1.1}})).timeout(const Duration(seconds: 25));
-          if (r.statusCode == 200) {
-            final txt = jsonDecode(r.body)['candidates'][0]['content']['parts'][0]['text'].toString().replaceAll(RegExp(r'```json|```'), '').trim();
-            return Reel.fromJson(jsonDecode(txt));
-          }
-        } catch (_) {}
-      }
-    }
+    final j = await Ai.json([{'text': prompt}], key, temp: 1.1);
+    if (j is Map) { try { return Reel.fromJson(j); } catch (_) { Ai.lastError = 'bad reply format'; } }
     return Reel.offline(topic);
   }
   Future<void> speak(Reel r) async {
     if (key.isEmpty) return;
     final text = 'Say this in a confident, cinematic, energetic voice with short pauses: ${(r.mode == 'story' ? r.captions : r.statement).join(". ")}';
-    for (final m in ['gemini-2.5-flash-preview-tts', 'gemini-2.5-flash-tts']) {
+    for (final m in ['gemini-2.5-flash-preview-tts', 'gemini-3.1-flash-tts-preview']) {
       try {
         final res = await http.post(Uri.parse('https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent?key=$key'),
           headers: {'Content-Type': 'application/json'},
@@ -49,5 +38,28 @@ class Gemini {
         }
       } catch (_) {}
     }
+  }
+}
+
+class Ai {
+  static String lastError = '';
+  // Several models are tried in turn: each has its own free quota, and old ones get retired.
+  static const models = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  static Future<dynamic> json(List<Map> parts, String key, {double temp = 1.0}) async {
+    lastError = '';
+    for (final m in models) {
+      try {
+        final r = await http.post(Uri.parse('https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent?key=$key'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'contents': [{'parts': parts}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': temp}})).timeout(const Duration(seconds: 45));
+        if (r.statusCode == 200) {
+          final t = jsonDecode(r.body)['candidates'][0]['content']['parts'][0]['text'].toString().replaceAll(RegExp(r'```json|```'), '').trim();
+          return jsonDecode(t);
+        }
+        if (r.statusCode == 400 && r.body.contains('API key')) { lastError = 'API key not valid'; return null; }
+        lastError = '$m error ${r.statusCode}';
+      } catch (_) { lastError = '$m: no internet or bad reply'; }
+    }
+    return null;
   }
 }

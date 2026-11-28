@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'engine.dart';
+import 'gemini.dart';
 class Face {
   // Lets the user pick 3-5 selfies; saves small copies on the phone.
   static Future<int> setup() async {
@@ -22,36 +23,29 @@ class Face {
       if (ReturnCode.isSuccess(await s.getReturnCode())) out.add(o);
     }
     final p = await SharedPreferences.getInstance();
-    await p.setStringList('me', out); await p.remove('mine'); await p.remove('notmine');
+    await p.setStringList('me', out); await p.remove('mine2'); await p.remove('notmine2');
     return out.length;
   }
-  static Future<Set<int>?> _ask(List<Map> parts, String key) async {
-    for (var t = 0; t < 2; t++) {
-      try {
-        final res = await http.post(Uri.parse('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$key'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({'contents': [{'parts': parts}], 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 0}})).timeout(const Duration(seconds: 50));
-        if (res.statusCode == 200) {
-          final txt = jsonDecode(res.body)['candidates'][0]['content']['parts'][0]['text'].toString().replaceAll(RegExp(r'```json|```'), '').trim();
-          return Set<int>.from((jsonDecode(txt)['match'] as List).map((e) => (e as num).toInt()));
-        }
-      } catch (_) {}
-      await Future.delayed(const Duration(seconds: 5));
-    }
-    return null;
+  static Future<Map<String, Set<int>>?> _ask(List<Map> parts, String key) async {
+    try {
+      final j = await Ai.json(parts, key, temp: 0.0);
+      if (j is! Map) return null;
+      Set<int> s(String k) => Set<int>.from(((j[k] ?? []) as List).map((e) => (e as num).toInt()));
+      return {'match': s('match'), 'text': s('text')};
+    } catch (_) { return null; }
   }
   // Returns clips where the user appears. Empty list = not set up or AI unavailable (caller falls back).
   static Future<List<AssetEntity>> mine(List<AssetEntity> all, String key, void Function(String) say) async {
     final p = await SharedPreferences.getInstance();
     final refs = (p.getStringList('me') ?? []).where((x) => File(x).existsSync()).toList();
     if (refs.isEmpty || key.isEmpty) return [];
-    final yes = (p.getStringList('mine') ?? []).toSet(), no = (p.getStringList('notmine') ?? []).toSet();
+    final yes = (p.getStringList('mine2') ?? []).toSet(), no = (p.getStringList('notmine2') ?? []).toSet();
     final todo = all.where((a) => !yes.contains(a.id) && !no.contains(a.id)).toList();
     final refB = [for (final r in refs) base64Encode(await File(r).readAsBytes())];
-    for (var i = 0; i < todo.length; i += 8) {
-      final batch = todo.sublist(i, min(i + 8, todo.length));
-      say('Finding clips of you ${min(i + 8, todo.length)}/${todo.length}...');
-      final parts = <Map>[{'text': 'The first ${refB.length} images are reference photos of one person (the creator). Then numbered candidate frames follow. Return JSON {"match":[numbers of candidates where the creator clearly appears as a main subject]}. Be strict: other people must not match.'}];
+    for (var i = 0; i < todo.length; i += 12) {
+      final batch = todo.sublist(i, min(i + 12, todo.length));
+      say('Finding clips of you ${min(i + 12, todo.length)}/${todo.length}...');
+      final parts = <Map>[{'text': 'The first ${refB.length} images are reference photos of one person (the creator). Then numbered candidate frames follow. Return JSON {"match":[numbers of candidates where the creator clearly appears as a main subject],"text":[numbers of candidates that already have overlaid captions, subtitles, watermarks or app interface, or look like an already edited reel or screen recording]}. Be strict: other people must not match.'}];
       for (final b in refB) parts.add({'inlineData': {'mimeType': 'image/jpeg', 'data': b}});
       final sent = <int>[];
       for (var j = 0; j < batch.length; j++) {
@@ -61,8 +55,8 @@ class Face {
       }
       final ok = await _ask(parts, key);
       if (ok == null) break;
-      for (final j in sent) { if (ok.contains(j + 1)) { yes.add(batch[j].id); } else { no.add(batch[j].id); } }
-      await p.setStringList('mine', yes.toList()); await p.setStringList('notmine', no.toList());
+      for (final j in sent) { if (ok['match']!.contains(j + 1) && !ok['text']!.contains(j + 1)) { yes.add(batch[j].id); } else { no.add(batch[j].id); } }
+      await p.setStringList('mine2', yes.toList()); await p.setStringList('notmine2', no.toList());
     }
     return all.where((a) => yes.contains(a.id)).toList();
   }
