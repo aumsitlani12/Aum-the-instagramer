@@ -95,7 +95,7 @@ class _E extends State<Editor> {
   void _pause() { playing = false; clock?.cancel(); sw.stop(); vc?.pause(); if (mounted) setState(() {}); }
   Future<void> _loadFont(String id) async {
     if (fontsReady.contains(id)) return;
-    try { final bytes = await File(await Engine.font(id)).readAsBytes(); final fl = FontLoader('aum_$id')..addFontFromBytes(Future.value(ByteData.view(bytes.buffer))); await fl.load(); fontsReady.add(id); if (mounted) setState(() {}); } catch (_) {}
+    try { final bytes = await File(await Engine.font(id)).readAsBytes(); final fl = FontLoader('aum_$id')..addFont(Future.value(ByteData.view(bytes.buffer))); await fl.load(); fontsReady.add(id); if (mounted) setState(() {}); } catch (_) {}
   }
   static const _gr = {'natural': [1.05, 1.1, -0.03, 0.0, 0.0], 'punch': [1.15, 1.3, 0.0, 0.0, 0.0], 'cinematic': [1.1, 1.1, 0.0, 0.03, -0.03], 'moody': [1.2, 0.85, -0.04, 0.0, 0.0], 'warm': [1.0, 1.2, 0.0, 0.06, -0.06]};
   List<double> _mat(Seg s) {
