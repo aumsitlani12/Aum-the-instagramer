@@ -13,7 +13,7 @@ import 'models.dart';
 // Rebuilds a reference reel (video or screen recording): our own cut detection finds EVERY cut,
 // Gemini reads the text/look of each shot plus the text style, then each shot gets the most similar unused clip of yours.
 class Clone {
-  static Future<Reel?> run(String ref, List<AssetEntity> pool, String key, void Function(String) say) async {
+  static Future<Reel?> run(String ref, List<AssetEntity> pool, String key, void Function(String) say, {List<AssetEntity> more = const [], bool noText = false, bool refAudio = true, String extra = ''}) async {
     try {
       say('Finding every cut in your reference...');
       final s = await FFmpegKit.executeWithArguments(['-hide_banner', '-i', ref, '-vf', "crop=iw:ih*0.78:0:ih*0.08,select='gt(scene,0.12)',showinfo", '-f', 'null', '-']);
@@ -22,11 +22,12 @@ class Clone {
       if (dm == null) { Ai.lastError = 'could not read the reference video'; return null; }
       final dur = int.parse(dm.group(1)!) * 3600 + int.parse(dm.group(2)!) * 60 + double.parse(dm.group(3)!);
       final cuts = <double>[0.0];
-      for (final m in RegExp(r'pts_time:([0-9.]+)').allMatches(log)) { final t = double.parse(m.group(1)!); if (t - cuts.last >= 0.3 && dur - t >= 0.3) cuts.add(t); }
+      for (final m in RegExp(r'pts_time:([0-9.]+)').allMatches(log)) { final t = double.parse(m.group(1)!); if (t - cuts.last >= 0.2 && dur - t >= 0.2) cuts.add(t); }
       cuts.add(dur); if (cuts.length > 45) cuts.removeRange(44, cuts.length - 1);
       final n = cuts.length - 1;
       say('Reading $n shots and the text style...');
       final prompt = 'Frames from a short reel follow, one per shot, in order (it may be a phone screen recording: IGNORE app interface such as likes, comments, username, buttons, progress bar). '
+          '${noText ? "The creator will NOT use any on-screen text: leave every \"text\" empty. " : ""}Describe the footage itself in each look and ignore caption overlays. '
           'Return JSON only: {"title":str,"shots":[{"i":shot number,"include":false if this shot is app interface or not part of the reel,"merge":true if it shows the SAME footage as the previous shot (a flash, glitch or zoom split it),"look":"subject, action, setting, lighting, framing, color","text":"exact on-screen caption in this shot or empty","lines":number of text lines shown in this shot}],'
           '"style":{"font":"closest of ${Engine.fonts.keys.join("|")}","color":"RRGGBB of the text","box":[ymin,xmin,ymax,xmax] of the caption block as 0-1000 of the reel picture (use the last frame labeled STYLE),"lines":number of text lines,"shadow":bool,"outline":bool,"background":bool,"uppercase":bool},'
           '"post":"short Instagram caption","tags":[8 hashtags without #],"music":"mood and style of the song"}. Copy caption text EXACTLY with casing and punctuation.';
@@ -37,27 +38,30 @@ class Clone {
       }
       final m = n ~/ 2; final sf = await Engine.frame(ref, (cuts[m] + cuts[m + 1]) / 2, w: 720);
       if (sf != null) { parts.add({'text': 'STYLE frame (large):'}); parts.add({'inlineData': {'mimeType': 'image/jpeg', 'data': base64Encode(await File(sf).readAsBytes())}}); }
-      final j = await Ai.json(parts, key, temp: 0.1);
-      if (j is! Map || j['shots'] is! List) return null;
+      final j0 = await Ai.json(parts, key, temp: 0.1);
+      // Never fails: if the AI is unreachable we still copy every cut and timing exactly and fill with your clips.
+      final Map j = (j0 is Map && j0['shots'] is List) ? j0 : <String, dynamic>{'title': 'Cloned reel', 'shots': [for (var i = 0; i < n; i++) {'i': i}]};
       final shots = <List<dynamic>>[]; // look, text, duration
       for (final x in (j['shots'] as List)) {
         if (x is! Map || x['i'] is! num) continue; final i = (x['i'] as num).toInt(); if (i < 0 || i >= n) continue;
         final d = cuts[i + 1] - cuts[i];
         if (x['include'] == false) continue;
-        if (x['merge'] == true && shots.isNotEmpty) { shots.last[2] = (shots.last[2] as double) + d; shots.last[4] = cuts[i + 1]; if ((x['text'] ?? '').toString().trim().isNotEmpty && shots.last[1].toString().isEmpty) shots.last[1] = x['text'].toString(); continue; }
-        shots.add([(x['look'] ?? '').toString(), (x['text'] ?? '').toString(), d, cuts[i], cuts[i + 1], x['lines'] is num ? (x['lines'] as num).toInt().clamp(1, 6) : 1]);
+        if (x['merge'] == true && shots.isNotEmpty) { shots.last[2] = (shots.last[2] as double) + d; shots.last[4] = cuts[i + 1]; if (!noText && (x['text'] ?? '').toString().trim().isNotEmpty && shots.last[1].toString().isEmpty) shots.last[1] = x['text'].toString(); continue; }
+        shots.add([(x['look'] ?? '').toString(), noText ? '' : (x['text'] ?? '').toString(), d, cuts[i], cuts[i + 1], x['lines'] is num ? (x['lines'] as num).toInt().clamp(1, 6) : 1]);
       }
       if (shots.isEmpty) return null;
       say('Matching ${shots.length} shots with your clips...');
       final cands = <List<dynamic>>[];
-      for (final a in pool.take(110)) {
+      final src = <AssetEntity>[...pool.take(110)];
+      if (src.length < shots.length * 2) { for (final a in more) { if (src.length >= 110) break; if (!src.any((e) => e.id == a.id)) src.add(a); } }
+      for (final a in src) {
         final f = await a.file; if (f == null) continue;
         final ts = a.duration <= 12 ? [a.duration / 2.0] : [a.duration * 0.25, a.duration * 0.5, a.duration * 0.75];
         for (final t in ts) { if (cands.length >= 130) break; final p = await Engine.frame(f.path, t, w: 160); if (p == null) continue; cands.add([a, t, base64Encode(await File(p).readAsBytes()), f.path]); }
       }
       if (cands.isEmpty) return null;
       final desc = [for (var i = 0; i < shots.length; i++) '$i: ${shots[i][0]}'].join('\n');
-      final mp = <Map>[{'text': 'SHOTS of the reference reel:\n$desc\n\nBelow are numbered candidate frames from the creator\'s own clips. For EVERY shot return the 5 most similar candidates, best first (subject, action, setting, lighting, framing, mood). Never include an unrelated clip. Return JSON {"assign":[{"shot":0,"cands":[3,7,1,9,4]}]}.'}];
+      final mp = <Map>[{'text': 'SHOTS of the reference reel:\n$desc\n\n${extra.trim().isEmpty ? "" : "Creator instructions (follow them when choosing): ${extra.trim()}\n\n"}Below are numbered candidate frames from the creator\'s own clips. For EVERY shot return the 5 most similar candidates, best first (subject, action, setting, lighting, framing, mood). Never include an unrelated clip. Return JSON {"assign":[{"shot":0,"cands":[3,7,1,9,4]}]}.'}];
       for (var i = 0; i < cands.length; i++) { mp.add({'text': 'Candidate $i:'}); mp.add({'inlineData': {'mimeType': 'image/jpeg', 'data': cands[i][2]}}); }
       final mr = await Ai.json(mp, key, temp: 0.0);
       final rank = <int, List<int>>{};
@@ -69,17 +73,34 @@ class Clone {
       r.tshadow = st['shadow'] == true; r.toutline = st['outline'] == true; r.tbox = st['background'] == true; r.tupper = st['uppercase'] == true;
       if (st['font'] is String && Engine.fonts.containsKey(st['font'])) r.tfont = st['font'] as String;
       say('Measuring the text style...');
-      final styles = await _styles(r, ref, shots, st); r.tanim = 'none';
-      final used = <String>{}; String idOf(int c) => (cands[c][0] as AssetEntity).id;
+      final styles = noText ? List<List<dynamic>?>.filled(shots.length, null) : await _styles(r, ref, shots, st); r.tanim = 'none';
+      final used = <String>{}; final wins = <String, List<List<double>>>{}; final rnd = Random();
+      bool free(String id, double s, double e) { for (final w in wins[id] ?? <List<double>>[]) { if (s < w[1] && e > w[0]) return false; } return true; }
       for (var i = 0; i < shots.length; i++) {
-        var c = -1;
-        for (final x in (rank[i] ?? <int>[])) { if (x >= 0 && x < cands.length && !used.contains(idOf(x))) { c = x; break; } }
-        if (c < 0) { for (var x = 0; x < cands.length; x++) { if (!used.contains(idOf(x))) { c = x; break; } } }
-        if (c < 0) c = (rank[i] ?? <int>[]).isNotEmpty ? rank[i]!.first.clamp(0, cands.length - 1) : i % cands.length;
-        used.add(idOf(c));
-        final a = cands[c][0] as AssetEntity; final t = cands[c][1] as double; final dd = min(shots[i][2] as double, a.duration.toDouble());
-        r.segs.add(Seg(cands[c][3] as String, caption: shots[i][1].toString(), grade: 'natural', dur: dd, start: max(0.0, min(t - dd / 2, a.duration - dd)), maxDur: a.duration.toDouble()));
+        final want = shots[i][2] as double; var c = -1; var st = 0.0, dd = 0.0;
+        final order = <int>[...(rank[i] ?? <int>[]).where((x) => x >= 0 && x < cands.length), for (var x = 0; x < cands.length; x++) x];
+        // pass 0: best match from a clip not used yet. pass 1: best match from any clip, but a time window not used yet (never the same footage twice).
+        for (final pass in [0, 1]) {
+          for (final x in order) {
+            final a = cands[x][0] as AssetEntity; if (pass == 0 && used.contains(a.id)) continue;
+            final d = min(want, a.duration.toDouble()); final pref = max(0.0, min((cands[x][1] as double) - d / 2, a.duration - d));
+            double? found; if (free(a.id, pref, pref + d)) { found = pref; } else { for (var o = 0.0; o + d <= a.duration + 0.01; o += max(d, 0.5)) { if (free(a.id, o, o + d)) { found = o; break; } } }
+            if (found != null) { c = x; st = found; dd = d; break; }
+          }
+          if (c >= 0) break;
+        }
+        if (c < 0) { c = i % cands.length; final a0 = cands[c][0] as AssetEntity; dd = min(want, a0.duration.toDouble()); st = max(0.0, (a0.duration - dd) * rnd.nextDouble()); }
+        final a = cands[c][0] as AssetEntity; used.add(a.id); (wins[a.id] ??= <List<double>>[]).add([st, st + dd]);
+        // clip shorter than the reference shot: slow it down a little so every cut keeps the reference timing
+        r.segs.add(Seg(cands[c][3] as String, caption: shots[i][1].toString(), grade: 'natural', dur: dd, start: st, maxDur: a.duration.toDouble(), speed: dd < want - 0.05 ? max(0.5, dd / want) : 1.0));
         final sy = styles[i]; if (sy != null) { final sg = r.segs.last; sg.tx = sy[0] as double; sg.ty = sy[1] as double; sg.tsize = sy[2] as double; sg.tls = sy[3] as double; sg.twidth = sy[4] as double; sg.tcolor = sy[5] as String; }
+      }
+      if (refAudio) {
+        try {
+          final o = '${(await getApplicationDocumentsDirectory()).path}/refaudio_${DateTime.now().millisecondsSinceEpoch}.m4a';
+          final au = await FFmpegKit.executeWithArguments(['-y', '-i', ref, '-vn', '-c:a', 'aac', '-b:a', '192k', o]);
+          if (ReturnCode.isSuccess(await au.getReturnCode()) && File(o).existsSync() && File(o).lengthSync() > 2000) { r.music = o; r.musicVol = 1.0; r.orig = false; }
+        } catch (_) {}
       }
       r.clips = r.segs.length; return r;
     } catch (e) { Ai.lastError = 'reference failed: $e'; return null; }

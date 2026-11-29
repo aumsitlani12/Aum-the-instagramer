@@ -49,8 +49,8 @@ class Engine {
     } catch (_) { return false; }
   }
   static int level = 0; // 0 full, 1 safe, 2 bare (no captions or sound)
-  static Future<String> render(Reel r, {bool preview = false}) async {
-    for (var l = 0; l < 3; l++) { try { final p = await _run(r, l, preview); level = l; return p; } catch (_) {} }
+  static Future<String> render(Reel r, {bool preview = false, bool fast = false}) async {
+    for (var l = 0; l < 3; l++) { try { final p = await _run(r, l, preview, fast); level = l; return p; } catch (_) {} }
     throw 'Could not render. Try replacing the clips.';
   }
   static String wrap(String t, int sz, double wf) {
@@ -58,7 +58,7 @@ class Engine {
     for (final w in t.trim().split(RegExp(r'\s+'))) { if (cur.isEmpty) { cur = w; } else if (cur.length + 1 + w.length <= cpl) { cur += ' $w'; } else { lines.add(cur); cur = w; } }
     if (cur.isNotEmpty) lines.add(cur); return lines.join('\n');
   }
-  static double segLen(Seg s) => s.dur.clamp(0.4, max(0.4, s.maxDur - s.start)).toDouble() / s.speed;
+  static double segLen(Seg s) => s.dur.clamp(0.15, max(0.15, s.maxDur - s.start)).toDouble() / s.speed;
   // Caption windows on the reel timeline: [text, start, end, first clip index]
   static List<List<Object>> windows(Reel r) {
     final w = <List<Object>>[]; final ods = [for (final s in r.segs) segLen(s)]; final total = ods.fold<double>(0.0, (a, b) => a + b);
@@ -82,11 +82,11 @@ class Engine {
     final al = fade ? ":alpha='min(1,(t-$a)/0.3)'" : '';
     return "drawtext=fontfile=$fp:textfile=$tf:fontsize=$sz:line_spacing=$ls:${o.join(':')}:x=$x:y=$y$al:enable='between(t,$a,$b)'${lv == 0 ? ':text_align=C' : ''}";
   }
-  static Future<String> _run(Reel r, int lv, bool preview) async {
-    final dir = await getTemporaryDirectory(); final fp = await font(r.tfont); final k = preview ? 0.5 : 1.0; final ow = preview ? 540 : 1080, oh = preview ? 960 : 1920;
+  static Future<String> _run(Reel r, int lv, bool preview, [bool fast = false]) async {
+    final dir = await getTemporaryDirectory(); final fp = await font(r.tfont); final k = preview ? 0.5 : (fast ? 2 / 3 : 1.0); final ow = preview ? 540 : (fast ? 720 : 1080), oh = preview ? 960 : (fast ? 1280 : 1920); final exact = r.style == 'cloned look';
     final args = <String>['-y']; final fc = StringBuffer(); var total = 0.0; final n = r.segs.length; final useOrig = r.orig && lv < 2; final ods = <double>[];
     for (var i = 0; i < n; i++) {
-      final s = r.segs[i]; final d = s.dur.clamp(0.4, max(0.4, s.maxDur - s.start)).toDouble(); final od = d / s.speed; total += od; ods.add(od);
+      final s = r.segs[i]; final d = s.dur.clamp(0.15, max(0.15, s.maxDur - s.start)).toDouble(); final od = d / s.speed; total += od; ods.add(od);
       args.addAll(['-ss', '${s.start}', '-t', '$d', '-i', s.path]);
       final p = <String>[];
       if (s.rot == 90) { p.add('transpose=1'); } else if (s.rot == 180) { p.addAll(['transpose=1', 'transpose=1']); } else if (s.rot == 270) { p.add('transpose=2'); }
@@ -94,11 +94,11 @@ class Engine {
       p.addAll(['scale=${ev(1134 * k * zf)}:${ev(2016 * k * zf)}:force_original_aspect_ratio=increase', s.fx != null ? "crop=$bw:$bh:x='min(iw-ow,max(0,${s.fx}*iw-ow/2))':y='(ih-oh)/2'" : 'crop=$bw:$bh']);
       if (s.reverse) p.add('reverse');
       p.addAll(['setpts=(PTS-STARTPTS)/${s.speed}', 'fps=30']);
-      p.add(lv == 0 ? "crop=$ow:$oh:x='(iw-ow)*${i.isEven ? "min(1,t/$od)" : "max(0,1-t/$od)"}':y='(ih-oh)/2'" : 'crop=$ow:$oh');
+      p.add(lv == 0 && !exact ? "crop=$ow:$oh:x='(iw-ow)*${i.isEven ? "min(1,t/$od)" : "max(0,1-t/$od)"}':y='(ih-oh)/2'" : 'crop=$ow:$oh');
       if (s.flip) p.add('hflip');
-      p.addAll(['setsar=1', grades[s.grade] ?? grades['natural']!]);
+      p.add('setsar=1'); if (!(exact && s.grade == 'natural')) p.add(grades[s.grade] ?? grades['natural']!);
       if (s.bri != 0 || s.con != 1 || s.sat != 1) p.add('eq=brightness=${s.bri}:contrast=${s.con}:saturation=${s.sat}');
-      if (lv == 0) { p.add('vignette=PI/8'); if (r.grain) p.add('noise=alls=6:allf=t'); p.add('fade=t=in:st=0:d=0.1'); if (i == n - 1) p.add('fade=t=out:st=${max(0.0, od - 0.3)}:d=0.3'); }
+      if (lv == 0) { if (!exact) p.add('vignette=PI/8'); if (r.grain) p.add('noise=alls=6:allf=t'); p.add('fade=t=in:st=0:d=0.1'); if (i == n - 1) p.add('fade=t=out:st=${max(0.0, od - 0.3)}:d=0.3'); }
       fc.write('[$i:v]${p.join(",")}[v$i];');
       if (useOrig) {
         s.hasAudio ??= await hasAudio(s.path);

@@ -19,14 +19,14 @@ class Gemini {
   static const _formats = ['a relatable paragraph of 15 to 35 words', 'a one line reality check', 'a two part twist (setup, then punchline)', 'a mini skit told in quoted lines, one per clip', 'a quiet one liner', 'a confession', 'a fake rule of life', 'three short lines that build'];
   static const _tones = ['lowkey funny', 'introspective', 'self roasting', 'calm and wise', 'dry sarcasm', 'wholesome', 'blunt and honest', 'playful'];
   static const _banned = ['be picky', 'everything you want exists', 'clowns job', 'typing for too long', 'autocorrect', 'they gonna judge', 'let them', 'would you date someone like you', 'food is my therapy', 'the less you care', 'nobody is coming to save you', 'staring into space', 'brain rendering scenarios'];
-  Future<Reel> concept(String niche, String topic, String link, List<String> past, int clips, List<String> avoid) async {
+  Future<Reel> concept(String niche, String topic, String link, List<String> past, int clips, List<String> avoid, {String extra = ''}) async {
     if (key.isEmpty) return Reel.offline(topic, avoid);
     final pool = _angles[niche] ?? _mixed; final angle = pool[_rnd.nextInt(pool.length)], fmt = _formats[_rnd.nextInt(_formats.length)], tone = _tones[_rnd.nextInt(_tones.length)];
     final prompt = 'You are the creative director for a Gen Z Instagram creator. Create ONE brand new reel concept, different from anything before. Niche: $niche. '
         '${topic.trim().isEmpty ? "Use this angle: $angle." : "The creator wants this topic: ${topic.trim()}."} Text format: $fmt. Tone: $tone. '
         '${link.isEmpty ? "" : "Reference link (inspiration only): $link. "}'
         'STYLE: the on-screen text is the star, the clips are calm backdrops, natural color, no loud effects. Self aware, specific, never cringe or preachy. Casual lowercase is fine. Use as many clips as the idea needs (1 to 30). '
-        'FRESHNESS: invent original, specific lines with a surprising angle. NEVER reuse or paraphrase any of these earlier lines: ${(avoid.take(40).toList() + _banned).join(" || ")}. Past styles to avoid: ${past.join(", ")}. I have $clips clips of myself. '
+        '${extra.trim().isEmpty ? "" : "Extra instructions from the creator (follow them): ${extra.trim()}. "}FRESHNESS: invent original, specific lines with a surprising angle. NEVER reuse or paraphrase any of these earlier lines: ${(avoid.take(40).toList() + _banned).join(" || ")}. Past styles to avoid: ${past.join(", ")}. I have $clips clips of myself. '
         'Return JSON only: {"title":str,"style":"3 words","mode":"statement|story","statement":[1-3 text parts shown in order across the whole reel, used when mode is statement],'
         '"captions":[one line per clip, used when mode is story],"capPos":"mid|top|low","grade":"natural|cinematic|moody|warm|punch",'
         '"clips":how many clips this reel needs: 1 for a single held shot, 8-25 for a fast montage or skit, any number from 1 to 30,"pace":seconds per clip 0.6-12 to suit the format,"accent":"6-digit hex","post":"short Instagram caption","tags":[8 hashtags without #],'
@@ -59,6 +59,7 @@ class Ai {
   static const models = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
   static Future<dynamic> json(List<Map> parts, String key, {double temp = 1.0}) async {
     lastError = '';
+    if (key.isEmpty) { lastError = 'no API key'; return null; }
     for (final m in models) {
       try {
         final r = await http.post(Uri.parse('https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent?key=$key'),

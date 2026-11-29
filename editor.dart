@@ -21,7 +21,9 @@ class Editor extends StatefulWidget {
   @override State<Editor> createState() => _E();
 }
 class _E extends State<Editor> {
-  VideoPlayerController? vc; bool busy = false, userScroll = false; List<AssetEntity> assets = [];
+  VideoPlayerController? vc; bool userScroll = false; List<AssetEntity> assets = [];
+  final pool = <String, VideoPlayerController>{}; final pending = <String, Future<VideoPlayerController>>{}; int ai = -1, seekTok = 0; bool playing = false; Timer? clock, saveDeb;
+  final sw = Stopwatch(); double base = 0; final tickN = ValueNotifier<double>(0); final fontsReady = <String>{};
   int? sel; String tool = '', ttab = 'text'; int selWin = 0; double cur = 0; final sc = ScrollController(); Timer? deb; final hist = <String>[]; int hp = -1;
   double pxs = 56.0; static const bg = Color(0xFF0F0F14), card = Color(0xFF1B1B22), accent = Color(0xFFFF4D9D);
   static const swatches = ['FFFFFF', '000000', 'FFE23B', 'FBFCD3', 'FF4D4D', '4DD2FF', 'FF7AC8', '7CFF8A', 'FF9F40'];
@@ -29,8 +31,8 @@ class _E extends State<Editor> {
   double get total => segs.fold<double>(0.0, (a, s) => a + Engine.segLen(s));
   List<double> starts() { var t = 0.0; final l = <double>[]; for (final s in segs) { l.add(t); t += Engine.segLen(s); } return l; }
   List<Seg> targets() => sel != null && sel! < segs.length ? [segs[sel!]] : segs;
-  @override void initState() { super.initState(); assets = widget.assets; for (final s in segs) { _thumb(s); } snap(); WidgetsBinding.instance.addPostFrameCallback((_) => render()); }
-  @override void dispose() { deb?.cancel(); vc?.removeListener(_tick); vc?.dispose(); sc.dispose(); Store.save(r); super.dispose(); }
+  @override void initState() { super.initState(); assets = widget.assets; for (final s in segs) { _thumb(s); } snap(); _loadFont(r.tfont); WidgetsBinding.instance.addPostFrameCallback((_) => render()); }
+  @override void dispose() { clock?.cancel(); saveDeb?.cancel(); deb?.cancel(); for (final f in pending.values) { f.then((c) => c.dispose(), onError: (_) {}); } sc.dispose(); tickN.dispose(); Store.save(r); super.dispose(); }
   void toast(String m) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m))); }
   Future<void> _thumb(Seg s) async { final p = await Engine.frame(s.path, s.start, w: 200); if (p != null) { final d = await File(p).readAsBytes(); if (mounted) setState(() => s.thumb = d); } }
   void snap() {
@@ -42,31 +44,91 @@ class _E extends State<Editor> {
     if (to < 0 || to >= hist.length) return; hp = to; final o = Reel.load(jsonDecode(hist[to]) as Map);
     setState(() { r.copyFrom(o); sel = null; }); for (final s in segs) { _thumb(s); } deb?.cancel(); render();
   }
-  void schedule() { snap(); deb?.cancel(); deb = Timer(const Duration(milliseconds: 600), render); }
-  void _tick() {
-    if (!mounted || vc == null) return;
-    final t = vc!.value.position.inMilliseconds / 1000.0;
-    if (!userScroll && vc!.value.isPlaying && sc.hasClients) sc.jumpTo((t * pxs).clamp(0.0, sc.position.maxScrollExtent).toDouble());
-    setState(() => cur = t);
+  void schedule() { snap(); _loadFont(r.tfont); if (mounted) setState(() {}); deb?.cancel(); deb = Timer(const Duration(milliseconds: 100), render); saveDeb?.cancel(); saveDeb = Timer(const Duration(seconds: 2), () => Store.save(r)); }
+  // ================= LIVE PREVIEW (no re-rendering: every edit shows instantly) =================
+  // Each clip plays in its own video player; filters, zoom, flip and captions are drawn by Flutter on the GPU.
+  // FFmpeg is only used when you export. Players are pre-loaded one clip ahead so cuts are seamless.
+  String _key(int i) => '${segs[i].path}#${i % 2}';
+  Future<VideoPlayerController> _mk(String k, String path) async {
+    final c = VideoPlayerController.file(File(path), videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true));
+    try { await c.initialize(); await c.setLooping(false); } catch (e) { pending.remove(k); await c.dispose(); rethrow; }
+    pool[k] = c; return c;
   }
-  Future<void> render() async {
-    if (!mounted) return; setState(() => busy = true);
-    final pos = vc?.value.position ?? Duration.zero; final was = vc == null ? true : vc!.value.isPlaying;
+  Future<VideoPlayerController> _ctl(int i) {
+    final k = _key(i); final f = pending[k] ??= _mk(k, segs[i].path);
+    if (pending.length > 6) {
+      final keep = {k, if (i + 1 < segs.length) _key(i + 1), if (i > 0) _key(i - 1), if (ai >= 0 && ai < segs.length) _key(ai)};
+      for (final kk in pending.keys.toList()) { if (pending.length <= 6) break; if (!keep.contains(kk)) { pending.remove(kk)?.then((c) => c.dispose(), onError: (_) {}); pool.remove(kk); } }
+    }
+    return f;
+  }
+  int segAt(double t) { final st = starts(); var i = 0; for (var k = 0; k < segs.length; k++) { if (t >= st[k]) i = k; } return i; }
+  Future<void> _seek(double t, {bool play = false}) async {
+    if (segs.isEmpty || !mounted) return; final tok = ++seekTok;
+    t = t.clamp(0.0, max(0.0, total - 0.001)).toDouble(); final st = starts(); final i = segAt(t); final s = segs[i];
     try {
-      final p = await Engine.render(r, preview: true);
-      final n = VideoPlayerController.file(File(p)); await n.initialize(); await n.setLooping(true); n.addListener(_tick);
-      if (pos < n.value.duration) await n.seekTo(pos);
-      if (was) await n.play();
-      final old = vc; vc = n; old?.removeListener(_tick); old?.dispose();
-      if (Engine.level > 0) toast(Engine.level == 1 ? 'Preview in safe mode (simpler effects)' : 'Preview in basic mode (no captions or sound)');
-    } catch (e) { toast('$e'); }
-    if (mounted) setState(() => busy = false);
-    Store.save(r);
+      final c = await _ctl(i); if (tok != seekTok || !mounted) return;
+      if (vc != null && vc != c) vc!.pause();
+      vc = c; ai = i; cur = t; base = t; sw.reset();
+      c.setVolume(r.orig ? r.origVol : 0.0); c.setPlaybackSpeed(s.speed.clamp(0.25, 2.0).toDouble());
+      await c.seekTo(Duration(milliseconds: ((s.start + (t - st[i]) * s.speed) * 1000).round()));
+      if (tok != seekTok || !mounted) return;
+      if (play) { await c.play(); sw.start(); } else { await c.pause(); }
+      tickN.value = t; setState(() {}); _preload(i);
+    } catch (e) { if (tok == seekTok) toast('Preview problem: $e'); }
   }
-  Future<void> export(bool share) async {
-    vc?.pause();
+  Future<void> _preload(int i) async {
+    if (i + 1 >= segs.length) return;
+    try { final n = segs[i + 1]; final c = await _ctl(i + 1); c.setVolume(0); c.setPlaybackSpeed(n.speed.clamp(0.25, 2.0).toDouble()); await c.seekTo(Duration(milliseconds: (n.start * 1000).round())); } catch (_) {}
+  }
+  Future<void> render() => _seek(cur, play: playing);
+  void _go() {
+    playing = true; clock?.cancel(); _seek(cur >= total - 0.05 ? 0.0 : cur, play: true);
+    clock = Timer.periodic(const Duration(milliseconds: 16), (_) {
+      if (!mounted || !playing || !sw.isRunning) return; final t = base + sw.elapsedMilliseconds / 1000.0;
+      if (t >= total) { _seek(0.0, play: true); return; }
+      if (segAt(t) != ai) { _seek(t, play: true); return; }
+      cur = t; tickN.value = t; if (sc.hasClients && !userScroll) sc.jumpTo((t * pxs).clamp(0.0, sc.position.maxScrollExtent).toDouble());
+    });
+    setState(() {});
+  }
+  void _pause() { playing = false; clock?.cancel(); sw.stop(); vc?.pause(); if (mounted) setState(() {}); }
+  Future<void> _loadFont(String id) async {
+    if (fontsReady.contains(id)) return;
+    try { final bytes = await File(await Engine.font(id)).readAsBytes(); final fl = FontLoader('aum_$id')..addFontFromBytes(Future.value(ByteData.view(bytes.buffer))); await fl.load(); fontsReady.add(id); if (mounted) setState(() {}); } catch (_) {}
+  }
+  static const _gr = {'natural': [1.05, 1.1, -0.03, 0.0, 0.0], 'punch': [1.15, 1.3, 0.0, 0.0, 0.0], 'cinematic': [1.1, 1.1, 0.0, 0.03, -0.03], 'moody': [1.2, 0.85, -0.04, 0.0, 0.0], 'warm': [1.0, 1.2, 0.0, 0.06, -0.06]};
+  List<double> _mat(Seg s) {
+    final exact = r.style == 'cloned look'; final g = (exact && s.grade == 'natural') ? const [1.0, 1.0, 0.0, 0.0, 0.0] : (_gr[s.grade] ?? _gr['natural']!);
+    final c = g[0] * s.con, sat = g[1] * s.sat, o = (0.5 * (1 - c) + g[2] + s.bri) * 255; const lr = 0.213, lg = 0.715, lb = 0.072;
+    return [c * (lr * (1 - sat) + sat), c * lg * (1 - sat), c * lb * (1 - sat), 0, o + g[3] * 255, c * lr * (1 - sat), c * (lg * (1 - sat) + sat), c * lb * (1 - sat), 0, o,
+      c * lr * (1 - sat), c * lg * (1 - sat), c * (lb * (1 - sat) + sat), 0, o + g[4] * 255, 0, 0, 0, 1, 0];
+  }
+  Widget _frame() {
+    final c = vc;
+    if (c == null || ai < 0 || ai >= segs.length || !c.value.isInitialized) return const ColoredBox(color: Colors.black, child: Center(child: SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 2))));
+    final s = segs[ai]; final sz = c.value.size; final z = max(1.0, s.zoom);
+    Widget v = FittedBox(fit: BoxFit.cover, alignment: Alignment(((s.fx ?? 0.5) * 2 - 1).clamp(-1.0, 1.0).toDouble(), 0), clipBehavior: Clip.hardEdge, child: SizedBox(width: sz.width, height: sz.height, child: VideoPlayer(c)));
+    if (s.rot != 0) v = RotatedBox(quarterTurns: s.rot ~/ 90, child: v);
+    v = Transform(alignment: Alignment.center, transform: Matrix4.diagonal3Values((s.flip ? -1.0 : 1.0) * z, z, 1.0), child: v);
+    return ColorFiltered(colorFilter: ColorFilter.matrix(_mat(s)), child: v);
+  }
+  Widget _capLayer(double t, double w) {
+    if (segs.isEmpty) return const SizedBox.shrink();
+    final wins = Engine.windows(r); var j = -1; for (var k = 0; k < wins.length; k++) { if (t >= (wins[k][1] as double) && t < (wins[k][2] as double)) j = k; }
+    if (j < 0) return const SizedBox.shrink();
+    final sg = r.mode == 'story' ? segs[min(wins[j][3] as int, segs.length - 1)] : null; var text = wins[j][0] as String; if (r.tupper) text = text.toUpperCase(); if (text.trim().isEmpty) return const SizedBox.shrink();
+    final k = w / 1080, h = w * 16 / 9; final ts = sg?.tsize ?? r.tsize; final bw = (sg?.twidth ?? r.twidth) * w;
+    final ty = sg?.pos == 'low' ? 0.76 : sg?.pos == 'top' ? 0.2 : (sg?.ty ?? r.ty ?? (r.capPos == 'low' ? 0.76 : r.capPos == 'top' ? 0.2 : 0.5)); final tx = sg?.tx ?? r.tx ?? 0.5;
+    final ls = sg?.tls ?? r.tls ?? -0.2 * ts; final col = Color(int.parse('FF${sg?.tcolor ?? r.tcolor}', radix: 16));
+    final st = TextStyle(fontFamily: fontsReady.contains(r.tfont) ? 'aum_${r.tfont}' : null, fontSize: ts * k, color: col, height: ((ts * 1.2 + ls) / ts).clamp(0.6, 2.0).toDouble(), backgroundColor: r.tbox ? const Color(0x73000000) : null,
+      shadows: [if (r.tshadow) Shadow(color: const Color(0x99000000), offset: Offset(2 * k, 2 * k)), if (r.toutline) for (final o in const [Offset(-1, -1), Offset(1, -1), Offset(-1, 1), Offset(1, 1)]) Shadow(color: const Color(0xD9000000), offset: o * (ts / 14 * k))]);
+    return Stack(children: [Positioned(left: tx * w - bw / 2, width: bw, top: ty * h, child: FractionalTranslation(translation: const Offset(0, -0.5), child: Text(text, textAlign: TextAlign.center, style: st)))]);
+  }
+  Future<void> export(bool share, {bool fast = false}) async {
+    _pause();
     showDialog(context: context, barrierDismissible: false, builder: (c) => const AlertDialog(content: Row(children: [CircularProgressIndicator(), SizedBox(width: 16), Expanded(child: Text('Exporting your reel in full quality...'))])));
-    String? p; try { p = await Engine.render(r); } catch (e) { toast('$e'); }
+    String? p; try { p = await Engine.render(r, fast: fast); } catch (e) { toast('$e'); }
     if (mounted) Navigator.of(context, rootNavigator: true).pop();
     if (p == null) return;
     if (share) { r.exported = p; Store.save(r); await Share.shareXFiles([XFile(p)]); return; }
@@ -76,6 +138,7 @@ class _E extends State<Editor> {
   void exportSheet() => showModalBottomSheet(context: context, builder: (c) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
     const ListTile(title: Text('Export in full quality (1080x1920)', style: TextStyle(fontWeight: FontWeight.bold))),
     ListTile(leading: const Icon(Icons.download), title: const Text('Save to gallery'), onTap: () { Navigator.pop(c); export(false); }),
+    ListTile(leading: const Icon(Icons.bolt), title: const Text('Quick save (720p, much faster)'), onTap: () { Navigator.pop(c); export(false, fast: true); }),
     ListTile(leading: const Icon(Icons.ios_share), title: const Text('Share'), onTap: () { Navigator.pop(c); export(true); }),
     ListTile(leading: const Icon(Icons.folder_special), title: const Text('Keep as draft only'), onTap: () { Navigator.pop(c); Store.save(r); toast('Draft saved in My projects'); }),
   ])));
@@ -126,13 +189,14 @@ class _E extends State<Editor> {
     Flexible(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(14, 0, 14, 12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: kids)))]));
   // ---------- preview ----------
   Widget preview() => LayoutBuilder(builder: (c, bc) {
-    final w = min(bc.maxWidth, bc.maxHeight * 9 / 16), h = w * 16 / 9; final playing = vc?.value.isPlaying ?? false;
-    return Center(child: SizedBox(width: w, height: h, child: Stack(children: [
-      Positioned.fill(child: vc == null ? const ColoredBox(color: Colors.black) : GestureDetector(onTap: () => playing ? vc!.pause() : vc!.play(), child: VideoPlayer(vc!))),
-      if (busy) const Positioned(top: 8, right: 8, child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))),
-      if (vc != null && !playing) IgnorePointer(child: Center(child: Container(padding: const EdgeInsets.all(10), decoration: const BoxDecoration(color: Colors.black45, shape: BoxShape.circle), child: const Icon(Icons.play_arrow, size: 36)))),
+    final w = min(bc.maxWidth, bc.maxHeight * 9 / 16), h = w * 16 / 9;
+    return Center(child: SizedBox(width: w, height: h, child: ClipRect(child: Stack(children: [
+      Positioned.fill(child: GestureDetector(onTap: () => playing ? _pause() : _go(), child: _frame())),
+      Positioned.fill(child: IgnorePointer(child: ValueListenableBuilder<double>(valueListenable: tickN, builder: (c, t, _) => _capLayer(t, w)))),
+      if (!playing) IgnorePointer(child: Center(child: Container(padding: const EdgeInsets.all(10), decoration: const BoxDecoration(color: Colors.black45, shape: BoxShape.circle), child: const Icon(Icons.play_arrow, size: 36)))),
+      if (ai >= 0 && ai < segs.length && segs[ai].reverse) const Positioned(left: 8, top: 8, child: Chip(label: Text('Reverse shows on export', style: TextStyle(fontSize: 10)), visualDensity: VisualDensity.compact)),
       if (tool == 'text') textHandle(w, h),
-    ])));
+    ]))));
   });
   List<Seg> winSegs() {
     if (r.mode != 'story') return [];
@@ -165,8 +229,8 @@ class _E extends State<Editor> {
     ]));
   }
   Widget controls() => Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Row(children: [
-    IconButton(icon: Icon((vc?.value.isPlaying ?? false) ? Icons.pause : Icons.play_arrow), onPressed: () { if (vc == null) return; vc!.value.isPlaying ? vc!.pause() : vc!.play(); setState(() {}); }),
-    Text('${fmt(cur)} / ${fmt(total)}', style: const TextStyle(fontSize: 12, color: Colors.white70)), const Spacer(),
+    IconButton(icon: Icon(playing ? Icons.pause : Icons.play_arrow), onPressed: () => playing ? _pause() : _go()),
+    ValueListenableBuilder<double>(valueListenable: tickN, builder: (c, t, _) => Text('${fmt(t)} / ${fmt(total)}', style: const TextStyle(fontSize: 12, color: Colors.white70))), const Spacer(),
     IconButton(icon: const Icon(Icons.zoom_out, size: 20), onPressed: () => setState(() => pxs = max(24.0, pxs - 12))), IconButton(icon: const Icon(Icons.zoom_in, size: 20), onPressed: () => setState(() => pxs = min(140.0, pxs + 12))),
     Text('${segs.length} clips', style: const TextStyle(fontSize: 12, color: Colors.white54)), const SizedBox(width: 8)]));
   // ---------- timeline ----------
@@ -175,7 +239,7 @@ class _E extends State<Editor> {
     Widget handle(bool left) => Positioned(left: left ? 0 : null, right: left ? null : 0, top: 0, bottom: 0, child: GestureDetector(
       onHorizontalDragUpdate: (d) => left ? trimL(s, d.delta.dx) : trimR(s, d.delta.dx), onHorizontalDragEnd: (_) { _thumb(s); schedule(); },
       child: Container(width: 16, decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.horizontal(left: Radius.circular(left ? 6 : 0), right: Radius.circular(left ? 0 : 6))), child: Icon(left ? Icons.chevron_left : Icons.chevron_right, size: 16, color: Colors.black))));
-    return Positioned(left: lp + st * pxs, top: 22, child: GestureDetector(onTap: () => setState(() { sel = on ? null : i; tool = ''; }),
+    return Positioned(left: lp + st * pxs, top: 22, child: GestureDetector(onTap: () { HapticFeedback.selectionClick(); setState(() { sel = on ? null : i; tool = ''; }); },
       child: Container(width: w - 2, height: 52, decoration: BoxDecoration(color: Colors.black26, borderRadius: BorderRadius.circular(6), border: Border.all(color: on ? Colors.white : Colors.transparent, width: 2),
         image: s.thumb == null ? null : DecorationImage(image: MemoryImage(s.thumb!), fit: BoxFit.cover)),
         child: on ? Stack(children: [handle(true), handle(false)]) : Align(alignment: Alignment.bottomLeft, child: Padding(padding: const EdgeInsets.all(3), child: Text('${i + 1}', style: const TextStyle(fontSize: 10, shadows: [Shadow(blurRadius: 3)])))))));
@@ -186,8 +250,8 @@ class _E extends State<Editor> {
       final lp = bc.maxWidth / 2; final wd = lp * 2 + tot * pxs + 70;
       return Stack(children: [
         NotificationListener<ScrollNotification>(onNotification: (n) {
-          if (n is ScrollStartNotification && n.dragDetails != null) { userScroll = true; vc?.pause(); }
-          else if (n is ScrollUpdateNotification && userScroll && vc != null) { final t = (sc.offset / pxs).clamp(0.0, tot).toDouble(); vc!.seekTo(Duration(milliseconds: (t * 1000).round())); setState(() => cur = t); }
+          if (n is ScrollStartNotification && n.dragDetails != null) { userScroll = true; if (playing) _pause(); }
+          else if (n is ScrollUpdateNotification && userScroll) { final t = (sc.offset / pxs).clamp(0.0, tot).toDouble(); _seek(t); }
           else if (n is ScrollEndNotification) { userScroll = false; }
           return false;
         }, child: SingleChildScrollView(controller: sc, scrollDirection: Axis.horizontal, child: SizedBox(width: wd, height: 132, child: Stack(children: [
@@ -277,6 +341,6 @@ class _E extends State<Editor> {
   @override Widget build(BuildContext context) => Scaffold(backgroundColor: bg,
     appBar: AppBar(backgroundColor: bg, title: Text(r.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16)), actions: [
       IconButton(icon: const Icon(Icons.undo), onPressed: hp > 0 ? () => restore(hp - 1) : null), IconButton(icon: const Icon(Icons.redo), onPressed: hp < hist.length - 1 ? () => restore(hp + 1) : null),
-      Padding(padding: const EdgeInsets.only(right: 10), child: FilledButton(onPressed: (vc == null && busy) ? null : exportSheet, style: FilledButton.styleFrom(backgroundColor: accent), child: const Text('Export')))]),
+      Padding(padding: const EdgeInsets.only(right: 10), child: FilledButton(onPressed: exportSheet, style: FilledButton.styleFrom(backgroundColor: accent), child: const Text('Export')))]),
     body: Column(children: [Expanded(child: preview()), controls(), timeline(), SafeArea(top: false, child: bottom())]));
 }
