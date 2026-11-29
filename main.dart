@@ -39,7 +39,9 @@ class _H extends State<Home> {
       }
       setState(() => status = 'Directing your reel...');
       final past = p.getStringList('past') ?? [];
-      final reel = ref ?? await Gemini(key.text.trim()).concept('$niche reel. ${topic.text}', link.text, past, pool.length);
+      final avoid = p.getStringList('pastTexts') ?? [];
+      final reel = ref ?? await Gemini(key.text.trim()).concept(niche, topic.text, '', past, pool.length, avoid);
+      if (ref == null) { final said = (reel.mode == 'story' ? reel.captions : reel.statement).where((x) => x.trim().isNotEmpty).join(' / '); if (said.isNotEmpty) await p.setStringList('pastTexts', [said, ...avoid].take(60).toList()); }
       if (ref == null) {
       await p.setStringList('past', (past + [reel.style]).reversed.take(20).toList());
       if (voice) { setState(() => status = 'Recording AI voiceover...'); await Gemini(key.text.trim()).speak(reel); }

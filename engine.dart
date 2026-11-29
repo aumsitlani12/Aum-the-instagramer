@@ -49,39 +49,52 @@ class Engine {
     } catch (_) { return false; }
   }
   static int level = 0; // 0 full, 1 safe, 2 bare (no captions or sound)
-  static Future<String> render(Reel r) async {
-    for (var l = 0; l < 3; l++) { try { final p = await _run(r, l); level = l; return p; } catch (_) {} }
+  static Future<String> render(Reel r, {bool preview = false}) async {
+    for (var l = 0; l < 3; l++) { try { final p = await _run(r, l, preview); level = l; return p; } catch (_) {} }
     throw 'Could not render. Try replacing the clips.';
   }
-  static String _wrap(String t, int sz, double wf) {
+  static String wrap(String t, int sz, double wf) {
     final cpl = max(8, (wf * 1080 / (sz * 0.55)).floor()); final lines = <String>[]; var cur = '';
     for (final w in t.trim().split(RegExp(r'\s+'))) { if (cur.isEmpty) { cur = w; } else if (cur.length + 1 + w.length <= cpl) { cur += ' $w'; } else { lines.add(cur); cur = w; } }
     if (cur.isNotEmpty) lines.add(cur); return lines.join('\n');
   }
-  static String _cap(Reel r, Seg? s, String fp, String tf, double a, double b, int lv) {
-    final sz = r.tsize.round(); final o = <String>['fontcolor=0x${r.tcolor}'];
-    if (r.tshadow) o.add('shadowx=2:shadowy=2:shadowcolor=black@0.6');
-    if (r.toutline) o.add('borderw=${max(2, (sz / 14).round())}:bordercolor=black@0.85');
-    if (r.tbox) o.add('box=1:boxcolor=black@0.45:boxborderw=${(sz * 0.35).round()}');
-    final ty = s?.pos == 'low' ? 0.76 : s?.pos == 'top' ? 0.2 : (r.ty ?? (r.capPos == 'low' ? 0.76 : r.capPos == 'top' ? 0.2 : 0.5)); final tx = r.tx ?? 0.5;
-    final x = "'max(20,min(w-text_w-20,w*$tx-text_w/2))'";
-    final y = lv == 0 ? "'max(20,min(h-text_h-20,h*$ty-text_h/2+40*max(0,1-(t-$a)/0.3)))'" : "'max(20,min(h-text_h-20,h*$ty-text_h/2))'";
-    final al = lv == 0 ? ":alpha='min(1,(t-$a)/0.3)'" : '';
-    return "drawtext=fontfile=$fp:textfile=$tf:fontsize=$sz:line_spacing=${(sz * 0.25).round()}:${o.join(':')}:x=$x:y=$y$al:enable='between(t,$a,$b)'${lv == 0 ? ':text_align=C' : ''}";
+  static double segLen(Seg s) => s.dur.clamp(0.4, max(0.4, s.maxDur - s.start)).toDouble() / s.speed;
+  // Caption windows on the reel timeline: [text, start, end, first clip index]
+  static List<List<Object>> windows(Reel r) {
+    final w = <List<Object>>[]; final ods = [for (final s in r.segs) segLen(s)]; final total = ods.fold<double>(0.0, (a, b) => a + b);
+    if (r.mode == 'statement') { final k = r.statement.length; for (var i = 0; i < k; i++) { if (r.statement[i].trim().isNotEmpty) w.add([r.statement[i], total * i / k, total * (i + 1) / k, 0]); } return w; }
+    var t0 = 0.0, cs = 0.0; var cur = '', ck = ''; var ci = 0;
+    for (var i = 0; i < r.segs.length; i++) {
+      final s = r.segs[i]; final c = s.caption.trim(); final key = '$c|${s.tx}|${s.ty}|${s.tsize}|${s.tcolor}|${s.pos}';
+      if (key != ck) { if (cur.isNotEmpty) w.add([cur, cs, t0, ci]); cur = c; ck = key; cs = t0; ci = i; } t0 += ods[i];
+    }
+    if (cur.isNotEmpty) w.add([cur, cs, t0, ci]); return w;
   }
-  static Future<String> _run(Reel r, int lv) async {
-    final dir = await getTemporaryDirectory(); final fp = await font(r.tfont);
+  static String _cap(Reel r, Seg? s, String fp, String tf, double a, double b, int lv, double k) {
+    final ts = s?.tsize ?? r.tsize; final sz = max(8, (ts * k).round()); final o = <String>['fontcolor=0x${s?.tcolor ?? r.tcolor}'];
+    if (r.tshadow) o.add('shadowx=${max(1, (2 * k).round())}:shadowy=${max(1, (2 * k).round())}:shadowcolor=black@0.6');
+    if (r.toutline) o.add('borderw=${max(1, (ts / 14 * k).round())}:bordercolor=black@0.85');
+    if (r.tbox) o.add('box=1:boxcolor=black@0.45:boxborderw=${(ts * 0.35 * k).round()}');
+    final ty = s?.pos == 'low' ? 0.76 : s?.pos == 'top' ? 0.2 : (s?.ty ?? r.ty ?? (r.capPos == 'low' ? 0.76 : r.capPos == 'top' ? 0.2 : 0.5)); final tx = s?.tx ?? r.tx ?? 0.5;
+    final ls = ((s?.tls ?? r.tls ?? -0.2 * ts) * k).round(); final mv = (40 * k).round(); final fade = lv == 0 && r.tanim != 'none'; final slide = lv == 0 && r.tanim == 'slide';
+    final x = "'max(20,min(w-text_w-20,w*$tx-text_w/2))'";
+    final y = slide ? "'max(20,min(h-text_h-20,h*$ty-text_h/2+$mv*max(0,1-(t-$a)/0.3)))'" : "'max(20,min(h-text_h-20,h*$ty-text_h/2))'";
+    final al = fade ? ":alpha='min(1,(t-$a)/0.3)'" : '';
+    return "drawtext=fontfile=$fp:textfile=$tf:fontsize=$sz:line_spacing=$ls:${o.join(':')}:x=$x:y=$y$al:enable='between(t,$a,$b)'${lv == 0 ? ':text_align=C' : ''}";
+  }
+  static Future<String> _run(Reel r, int lv, bool preview) async {
+    final dir = await getTemporaryDirectory(); final fp = await font(r.tfont); final k = preview ? 0.5 : 1.0; final ow = preview ? 540 : 1080, oh = preview ? 960 : 1920;
     final args = <String>['-y']; final fc = StringBuffer(); var total = 0.0; final n = r.segs.length; final useOrig = r.orig && lv < 2; final ods = <double>[];
     for (var i = 0; i < n; i++) {
       final s = r.segs[i]; final d = s.dur.clamp(0.4, max(0.4, s.maxDur - s.start)).toDouble(); final od = d / s.speed; total += od; ods.add(od);
       args.addAll(['-ss', '${s.start}', '-t', '$d', '-i', s.path]);
       final p = <String>[];
       if (s.rot == 90) { p.add('transpose=1'); } else if (s.rot == 180) { p.addAll(['transpose=1', 'transpose=1']); } else if (s.rot == 270) { p.add('transpose=2'); }
-      final zf = s.zoom < 1 ? 1.0 : s.zoom; int ev(double v) => (v / 2).round() * 2;
-      p.addAll(['scale=${ev(1134 * zf)}:${ev(2016 * zf)}:force_original_aspect_ratio=increase', s.fx != null ? "crop=1134:2016:x='min(iw-ow,max(0,${s.fx}*iw-ow/2))':y='(ih-oh)/2'" : 'crop=1134:2016']);
+      final zf = s.zoom < 1 ? 1.0 : s.zoom; int ev(double v) => (v / 2).round() * 2; final bw = ev(1134 * k), bh = ev(2016 * k);
+      p.addAll(['scale=${ev(1134 * k * zf)}:${ev(2016 * k * zf)}:force_original_aspect_ratio=increase', s.fx != null ? "crop=$bw:$bh:x='min(iw-ow,max(0,${s.fx}*iw-ow/2))':y='(ih-oh)/2'" : 'crop=$bw:$bh']);
       if (s.reverse) p.add('reverse');
       p.addAll(['setpts=(PTS-STARTPTS)/${s.speed}', 'fps=30']);
-      p.add(lv == 0 ? "crop=1080:1920:x='(iw-ow)*${i.isEven ? "min(1,t/$od)" : "max(0,1-t/$od)"}':y='(ih-oh)/2'" : 'crop=1080:1920');
+      p.add(lv == 0 ? "crop=$ow:$oh:x='(iw-ow)*${i.isEven ? "min(1,t/$od)" : "max(0,1-t/$od)"}':y='(ih-oh)/2'" : 'crop=$ow:$oh');
       if (s.flip) p.add('hflip');
       p.addAll(['setsar=1', grades[s.grade] ?? grades['natural']!]);
       if (s.bri != 0 || s.con != 1 || s.sat != 1) p.add('eq=brightness=${s.bri}:contrast=${s.con}:saturation=${s.sat}');
@@ -97,26 +110,20 @@ class Engine {
     }
     for (var i = 0; i < n; i++) { fc.write('[v$i]'); if (useOrig) fc.write('[a$i]'); }
     fc.write('concat=n=$n:v=1:a=${useOrig ? 1 : 0}[cat]${useOrig ? "[oa]" : ""}');
-    // captions: statement = text parts spread over the whole reel; story = one line per clip
-    final wins = <List<Object>>[];
-    if (lv < 2) {
-      if (r.mode == 'statement') { final k = r.statement.length; for (var i = 0; i < k; i++) { wins.add([r.statement[i], total * i / k, total * (i + 1) / k]); } }
-      else { var t0 = 0.0, cs = 0.0; var cur = ''; var ci = 0;
-        for (var i = 0; i < n; i++) { final c = r.segs[i].caption.trim(); if (c != cur) { if (cur.isNotEmpty) wins.add([cur, cs, t0, ci]); cur = c; cs = t0; ci = i; } t0 += ods[i]; }
-        if (cur.isNotEmpty) wins.add([cur, cs, t0, ci]); }
-    }
+    final wins = lv < 2 ? windows(r) : <List<Object>>[];
     var last = 'cat';
     for (var j = 0; j < wins.length; j++) {
-      var text = wins[j][0] as String; if (r.tupper) text = text.toUpperCase(); final sz = r.tsize.round();
-      final tf = File('${dir.path}/cap_$j.txt'); await tf.writeAsString(_wrap(text, sz, r.twidth));
-      fc.write(';[$last]${_cap(r, r.mode == 'story' ? r.segs[min(wins[j][3] as int, n - 1)] : null, fp, tf.path, wins[j][1] as double, wins[j][2] as double, lv)}[c$j]'); last = 'c$j';
+      var text = wins[j][0] as String; if (r.tupper) text = text.toUpperCase();
+      final sg = r.mode == 'story' ? r.segs[min(wins[j][3] as int, n - 1)] : null;
+      final tf = File('${dir.path}/cap_$j.txt'); await tf.writeAsString(wrap(text, (sg?.tsize ?? r.tsize).round(), sg?.twidth ?? r.twidth));
+      fc.write(';[$last]${_cap(r, sg, fp, tf.path, wins[j][1] as double, wins[j][2] as double, lv, k)}[c$j]'); last = 'c$j';
     }
     fc.write(';[$last]format=yuv420p[out]');
     var idx = n; final mix = <String>[];
-    if (useOrig) { fc.write(';[oa]volume=0.7[m0]'); mix.add('[m0]'); }
+    if (useOrig) { fc.write(';[oa]volume=${r.origVol}[m0]'); mix.add('[m0]'); }
     if (r.music != null && File(r.music!).existsSync() && lv < 2) {
       args.addAll(['-i', r.music!]);
-      fc.write(';[$idx:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.4,afade=t=in:d=0.5,afade=t=out:st=${max(0.5, total - 1)}:d=1[m1]'); mix.add('[m1]'); idx++;
+      fc.write(';[$idx:a]aresample=44100,aformat=channel_layouts=stereo,volume=${r.musicVol},afade=t=in:d=0.5,afade=t=out:st=${max(0.5, total - 1)}:d=1[m1]'); mix.add('[m1]'); idx++;
     }
     if (r.voice != null && r.voiceOn && File(r.voice!).existsSync() && lv < 2) {
       args.addAll(['-f', 's16le', '-ar', '24000', '-ac', '1', '-i', r.voice!]);
@@ -125,8 +132,8 @@ class Engine {
     final maps = <String>['-map', '[out]']; const ac = ['-c:a', 'aac', '-b:a', '160k'];
     if (mix.length == 1) { maps.addAll(['-map', mix[0], ...ac]); }
     else if (mix.length > 1) { fc.write(';${mix.join()}amix=inputs=${mix.length}:duration=longest,volume=${mix.length}[mx]'); maps.addAll(['-map', '[mx]', ...ac]); }
-    final o = '${dir.path}/aum_${DateTime.now().millisecondsSinceEpoch}.mp4';
-    args.addAll(['-filter_complex', fc.toString(), ...maps, '-t', '$total', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '21', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', o]);
+    final o = '${dir.path}/aum_${preview ? "p" : "f"}_${DateTime.now().millisecondsSinceEpoch}.mp4';
+    args.addAll(['-filter_complex', fc.toString(), ...maps, '-t', '$total', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', preview ? '28' : '21', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', o]);
     final s = await FFmpegKit.executeWithArguments(args);
     if (!ReturnCode.isSuccess(await s.getReturnCode())) throw 'fail';
     return o;

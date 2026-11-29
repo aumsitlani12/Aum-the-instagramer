@@ -1,7 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/return_code.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'engine.dart';
 import 'gemini.dart';
@@ -23,7 +27,7 @@ class Clone {
       final n = cuts.length - 1;
       say('Reading $n shots and the text style...');
       final prompt = 'Frames from a short reel follow, one per shot, in order (it may be a phone screen recording: IGNORE app interface such as likes, comments, username, buttons, progress bar). '
-          'Return JSON only: {"title":str,"shots":[{"i":shot number,"include":false if this shot is app interface or not part of the reel,"merge":true if it shows the SAME footage as the previous shot (a flash, glitch or zoom split it),"look":"subject, action, setting, lighting, framing, color","text":"exact on-screen caption in this shot or empty"}],'
+          'Return JSON only: {"title":str,"shots":[{"i":shot number,"include":false if this shot is app interface or not part of the reel,"merge":true if it shows the SAME footage as the previous shot (a flash, glitch or zoom split it),"look":"subject, action, setting, lighting, framing, color","text":"exact on-screen caption in this shot or empty","lines":number of text lines shown in this shot}],'
           '"style":{"font":"closest of ${Engine.fonts.keys.join("|")}","color":"RRGGBB of the text","box":[ymin,xmin,ymax,xmax] of the caption block as 0-1000 of the reel picture (use the last frame labeled STYLE),"lines":number of text lines,"shadow":bool,"outline":bool,"background":bool,"uppercase":bool},'
           '"post":"short Instagram caption","tags":[8 hashtags without #],"music":"mood and style of the song"}. Copy caption text EXACTLY with casing and punctuation.';
       final parts = <Map>[{'text': prompt}];
@@ -40,8 +44,8 @@ class Clone {
         if (x is! Map || x['i'] is! num) continue; final i = (x['i'] as num).toInt(); if (i < 0 || i >= n) continue;
         final d = cuts[i + 1] - cuts[i];
         if (x['include'] == false) continue;
-        if (x['merge'] == true && shots.isNotEmpty) { shots.last[2] = (shots.last[2] as double) + d; if ((x['text'] ?? '').toString().trim().isNotEmpty && shots.last[1].toString().isEmpty) shots.last[1] = x['text'].toString(); continue; }
-        shots.add([(x['look'] ?? '').toString(), (x['text'] ?? '').toString(), d]);
+        if (x['merge'] == true && shots.isNotEmpty) { shots.last[2] = (shots.last[2] as double) + d; shots.last[4] = cuts[i + 1]; if ((x['text'] ?? '').toString().trim().isNotEmpty && shots.last[1].toString().isEmpty) shots.last[1] = x['text'].toString(); continue; }
+        shots.add([(x['look'] ?? '').toString(), (x['text'] ?? '').toString(), d, cuts[i], cuts[i + 1], x['lines'] is num ? (x['lines'] as num).toInt().clamp(1, 6) : 1]);
       }
       if (shots.isEmpty) return null;
       say('Matching ${shots.length} shots with your clips...');
@@ -62,15 +66,10 @@ class Clone {
       final r = Reel((j['title'] ?? 'Cloned reel').toString(), 'cloned look', '', 'natural', 'soft', 'FFE23B', (j['post'] ?? '').toString(), 2.0, [], tags);
       r.mode = 'story'; r.statement = []; r.musicIdea = (j['music'] ?? '').toString();
       final st = j['style'] is Map ? j['style'] as Map : <dynamic, dynamic>{};
-      if (st['font'] is String && Engine.fonts.containsKey(st['font'])) r.tfont = st['font'] as String;
-      final col = (st['color'] ?? '').toString().replaceAll('#', '');
-      if (RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(col)) r.tcolor = col.toUpperCase();
       r.tshadow = st['shadow'] == true; r.toutline = st['outline'] == true; r.tbox = st['background'] == true; r.tupper = st['uppercase'] == true;
-      if (st['box'] is List && (st['box'] as List).length == 4) {
-        final b = [for (final v in st['box']) (v as num).toDouble()]; final lines = max(1, ((st['lines'] ?? 1) as num).toInt());
-        r.tx = (b[1] + b[3]) / 2000; r.ty = (b[0] + b[2]) / 2000;
-        r.tsize = ((b[2] - b[0]) / 1000 * 1920 / (0.95 + 1.25 * (lines - 1))).clamp(24.0, 120.0).toDouble(); r.twidth = ((b[3] - b[1]) / 1000 + 0.06).clamp(0.3, 0.95).toDouble();
-      }
+      if (st['font'] is String && Engine.fonts.containsKey(st['font'])) r.tfont = st['font'] as String;
+      say('Measuring the text style...');
+      final styles = await _styles(r, ref, shots, st); r.tanim = 'none';
       final used = <String>{}; String idOf(int c) => (cands[c][0] as AssetEntity).id;
       for (var i = 0; i < shots.length; i++) {
         var c = -1;
@@ -80,8 +79,88 @@ class Clone {
         used.add(idOf(c));
         final a = cands[c][0] as AssetEntity; final t = cands[c][1] as double; final dd = min(shots[i][2] as double, a.duration.toDouble());
         r.segs.add(Seg(cands[c][3] as String, caption: shots[i][1].toString(), grade: 'natural', dur: dd, start: max(0.0, min(t - dd / 2, a.duration - dd)), maxDur: a.duration.toDouble()));
+        final sy = styles[i]; if (sy != null) { final sg = r.segs.last; sg.tx = sy[0] as double; sg.ty = sy[1] as double; sg.tsize = sy[2] as double; sg.tls = sy[3] as double; sg.twidth = sy[4] as double; sg.tcolor = sy[5] as String; }
       }
       r.clips = r.segs.length; return r;
     } catch (e) { Ai.lastError = 'reference failed: $e'; return null; }
   }
+
+  static Future<_Px> _decode(String path) async {
+    final codec = await ui.instantiateImageCodec(await File(path).readAsBytes()); final im = (await codec.getNextFrame()).image;
+    final bd = await im.toByteData(format: ui.ImageByteFormat.rawRgba); final p = _Px(im.width, im.height, bd!.buffer.asUint8List()); im.dispose(); return p;
+  }
+  static String _hx(int v) => v.toRadixString(16).padLeft(2, '0');
+  // Finds the caption of ONE shot by pixels (target color, stays put across frames). Returns [cx, cy, widthPx, heightPx, R, G, B] at 1080 scale, or null.
+  static Future<List<double>?> _locate(String ref, double a, double b, int tr, int tg, int tb) async {
+    try {
+      final span = b - a; final fr = span >= 0.6 ? [0.2, 0.5, 0.8] : [0.3, 0.7]; final px = <_Px>[];
+      for (final f in fr) { final p = await Engine.frame(ref, a + span * f, w: 720); if (p == null) return null; px.add(await _decode(p)); }
+      final w = px[0].w, h = px[0].h;
+      for (final tgt in [[tr, tg, tb], [255, 255, 255]]) {
+        final mask = Uint8List(w * h); const thr2 = 70 * 70;
+        for (var i = 0; i < w * h; i++) {
+          var ok = true;
+          for (final p in px) { final o = i * 4; final dr = p.d[o] - tgt[0], dg = p.d[o + 1] - tgt[1], db = p.d[o + 2] - tgt[2]; if (dr * dr + dg * dg + db * db > thr2) { ok = false; break; } }
+          if (ok) mask[i] = 1;
+        }
+        final rows = List<int>.filled(h, 0); var total = 0;
+        for (var y = 0; y < h; y++) { var cnt = 0; for (var x = 0; x < w; x++) { cnt += mask[y * w + x]; } rows[y] = cnt; total += cnt; }
+        if (total < 40 || total > w * h * 0.08) continue;
+        final gap = max(6, (h * 0.02).round()); final groups = <List<int>>[]; int? g0; var last = -1, sum = 0;
+        for (var y = 0; y < h; y++) { if (rows[y] >= 2) { if (g0 == null) { g0 = y; sum = 0; } else if (y - last > gap) { groups.add([g0, last, sum]); g0 = y; sum = 0; } sum += rows[y]; last = y; } }
+        if (g0 != null) groups.add([g0, last, sum]);
+        if (groups.isEmpty) continue; groups.sort((x, y) => y[2].compareTo(x[2])); final g = groups.first;
+        final xs = <int>[], cr = <int>[], cg = <int>[], cb = <int>[];
+        for (var y = g[0]; y <= g[1]; y++) { for (var x = 0; x < w; x++) { if (mask[y * w + x] == 1) { xs.add(x); final o = (y * w + x) * 4; cr.add(px.last.d[o]); cg.add(px.last.d[o + 1]); cb.add(px.last.d[o + 2]); } } }
+        if (xs.length < 30) continue; xs.sort(); cr.sort(); cg.sort(); cb.sort();
+        final x0 = xs[(xs.length * 0.01).floor()], x1 = xs[min(xs.length - 1, (xs.length * 0.99).floor())]; final m = xs.length ~/ 2;
+        return [(x0 + x1) / 2 / w, (g[0] + g[1]) / 2 / h, (x1 - x0) * 1080 / w, (g[1] - g[0] + 1) * 1080 / w, cr[m].toDouble(), cg[m].toDouble(), cb[m].toDouble()];
+      }
+    } catch (_) {}
+    return null;
+  }
+  // Calibrates font size and line spacing with our own renderer so the text matches the measured width and height.
+  static Future<List<double>> _calibrate(String fp, String text, double wt, double ht, int lines, double wf, bool up) async {
+    var size = (ht / lines / 1.05).clamp(16.0, 160.0).toDouble(), ls = 0.0;
+    for (var it = 0; it < 3; it++) {
+      final me = await _measure(fp, text, size, ls, wf, up); if (me == null || me[0] < 5) break;
+      final per = (me[1] - (lines - 1) * ls) / size;
+      size = (size * wt / me[0]).clamp(16.0, 160.0).toDouble();
+      ls = lines > 1 ? ((ht - per * size) / (lines - 1)).clamp(-0.6 * size, size).toDouble() : 0.0;
+    }
+    return [size, ls];
+  }
+  // Per-shot text style (position, size, spacing, color) because it changes from shot to shot in the reference.
+  static Future<List<List<dynamic>?>> _styles(Reel r, String ref, List<List<dynamic>> shots, Map st) async {
+    final out = List<List<dynamic>?>.filled(shots.length, null);
+    try {
+      var pr = 255, pg = 255, pb = 255; final c0 = (st['color'] ?? 'FFFFFF').toString().replaceAll('#', '');
+      if (RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(c0)) { pr = int.parse(c0.substring(0, 2), radix: 16); pg = int.parse(c0.substring(2, 4), radix: 16); pb = int.parse(c0.substring(4, 6), radix: 16); r.tcolor = c0.toUpperCase(); }
+      final fp = await Engine.font(r.tfont); final cache = <String, List<double>>{}; var firstSet = false;
+      for (var i = 0; i < shots.length; i++) {
+        final text = shots[i][1].toString().trim(); if (text.isEmpty) continue;
+        final me = await _locate(ref, shots[i][3] as double, shots[i][4] as double, pr, pg, pb); if (me == null) continue;
+        final lines = shots[i][5] as int; final wf = (me[2] / 1080 + 0.04).clamp(0.3, 0.95).toDouble(); final key = '$text|$lines'; double size, ls; final cc = cache[key];
+        if (cc == null) { final cal = await _calibrate(fp, text, me[2], me[3], lines, wf, r.tupper); size = cal[0]; ls = cal[1]; cache[key] = [size, ls, me[2]]; }
+        else { size = (cc[0] * me[2] / max(1.0, cc[2])).clamp(16.0, 160.0).toDouble(); ls = cc[1] * size / max(1.0, cc[0]); }
+        final col = '${_hx(me[4].round())}${_hx(me[5].round())}${_hx(me[6].round())}'.toUpperCase();
+        out[i] = [me[0], me[1], size, ls, wf, col];
+        if (!firstSet) { firstSet = true; r.tx = me[0]; r.ty = me[1]; r.tsize = size; r.tls = ls; r.twidth = wf; r.tcolor = col; }
+      }
+    } catch (_) {}
+    return out;
+  }
+  static Future<List<double>?> _measure(String fp, String text, double size, double ls, double wf, bool up) async {
+    try {
+      final dir = (await getTemporaryDirectory()).path;
+      await File('$dir/meas.txt').writeAsString(Engine.wrap(up ? text.toUpperCase() : text, size.round(), wf)); final o = '$dir/meas.png';
+      final s = await FFmpegKit.executeWithArguments(['-y', '-f', 'lavfi', '-i', 'color=c=black:s=1080x1920:d=0.2', '-vf',
+        'drawtext=fontfile=$fp:textfile=$dir/meas.txt:fontsize=${size.round()}:line_spacing=${ls.round()}:fontcolor=white:x=(w-text_w)/2:y=(h-text_h)/2', '-frames:v', '1', o]);
+      if (!ReturnCode.isSuccess(await s.getReturnCode())) return null;
+      final p = await _decode(o); var x0 = p.w, x1 = -1, y0 = p.h, y1 = -1;
+      for (var y = 0; y < p.h; y++) { for (var x = 0; x < p.w; x++) { if (p.d[(y * p.w + x) * 4] > 100) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } } }
+      if (x1 < 0) return null; return [(x1 - x0 + 1).toDouble(), (y1 - y0 + 1).toDouble()];
+    } catch (_) { return null; }
+  }
 }
+class _Px { final int w, h; final Uint8List d; _Px(this.w, this.h, this.d); }
